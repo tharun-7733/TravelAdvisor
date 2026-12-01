@@ -11,8 +11,6 @@ import {
   Wallet,
   MapPin,
   Compass,
-  ShieldCheck,
-  Sparkles,
   Sunrise,
   Sun,
   Moon,
@@ -60,8 +58,6 @@ interface ResultData {
 
 const NAV_ITEMS = [
   { id: 'overview', label: 'Overview' },
-  { id: 'essentials', label: 'Essentials' },
-  { id: 'highlights', label: 'Highlights' },
   { id: 'itinerary', label: 'Itinerary' },
   { id: 'budget', label: 'Budget' },
   { id: 'stay', label: 'Stay' },
@@ -107,14 +103,14 @@ function splitMarkdownTables(markdown: string): MarkdownChunk[] {
     textLines = []
   }
   const parseCells = (line: string) => line.trim().replace(/^\|/, '').replace(/\|$/, '').split('|').map(cell => cell.trim().replace(/\\\|/g, '|'))
-  const isSeparator = (line: string) => /^\|?\s*:?-{2,}.*\|\s*:?-{2,}/.test(line.trim())
+  const isSeparator = (line: string) => /^\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)+\|?$/.test(line.trim())
 
   for (let i = 0; i < lines.length;) {
-    if (lines[i].trim().startsWith('|') && lines[i + 1]?.trim().startsWith('|') && isSeparator(lines[i + 1])) {
+    if (lines[i].includes('|') && isSeparator(lines[i + 1] ?? '')) {
       flushText()
       const rows = [parseCells(lines[i])]
       i += 2
-      while (i < lines.length && lines[i].trim().startsWith('|')) rows.push(parseCells(lines[i++]))
+      while (i < lines.length && lines[i].includes('|') && lines[i].trim() !== '') rows.push(parseCells(lines[i++]))
       chunks.push({ type: 'table', rows })
     } else {
       textLines.push(lines[i++])
@@ -168,12 +164,6 @@ function budgetIconForCategory(category: string) {
   if (/activit|sight|tour|ticket/.test(lower)) return { Icon: Ticket, color: '#58c79a' }
   if (/transport|transit|train|local/.test(lower)) return { Icon: Train, color: '#6fc3df' }
   return { Icon: Receipt, color: '#c3beb2' }
-}
-
-function subsectionMeta(id: 'overview' | 'essentials' | 'highlights' | 'other') {
-  if (id === 'essentials') return { Icon: ShieldCheck, accent: '#6fc3df', label: 'Logistics & legal' }
-  if (id === 'highlights') return { Icon: Sparkles, accent: '#ff9a83', label: 'Culture & local tips' }
-  return { Icon: Compass, accent: '#e0b25a', label: 'Destination brief' }
 }
 
 export default function ResultPage() {
@@ -316,8 +306,6 @@ export default function ResultPage() {
 
   const activeDay = parsedItinerary.days[Math.min(selectedDayIndex, Math.max(0, parsedItinerary.days.length - 1))]
   const overviewSub = destinationSubsections.find(s => s.id === 'overview')
-  const essentialsSubs = destinationSubsections.filter(s => s.id === 'essentials' || s.id === 'other')
-  const highlightsSub = destinationSubsections.find(s => s.id === 'highlights')
 
   // Suppress unused import warning on textFromChildren if needed by keeping JSX tidy
   void textFromChildren
@@ -474,53 +462,7 @@ export default function ResultPage() {
           )}
         </header>
 
-        <div className="space-y-10">
-          {/* ESSENTIALS */}
-          {essentialsSubs.length > 0 && (
-            <section id="essentials" className="scroll-mt-[132px]">
-              <div className="mb-4 flex items-end justify-between gap-4">
-                <div>
-                  <p className="text-[10px] font-semibold uppercase tracking-[0.16em]" style={{ color: '#6fc3df' }}>Before you go</p>
-                  <h2 className="text-2xl font-semibold sm:text-3xl" style={{ fontFamily: "'Fraunces', Georgia, serif", color: '#f2efe8' }}>
-                    Getting there &amp; essentials
-                  </h2>
-                </div>
-              </div>
-              <div className="grid gap-4">
-                {essentialsSubs.map((sub, idx) => {
-                  const meta = subsectionMeta(sub.id)
-                  const Icon = meta.Icon
-                  return (
-                    <div key={idx} className="rounded-2xl border p-5 sm:p-7" style={{ borderColor: 'rgba(255,255,255,0.08)', background: '#101012' }}>
-                      <div className="mb-3 flex items-center gap-2 text-xs font-semibold uppercase tracking-[0.12em]" style={{ color: meta.accent }}>
-                        <Icon className="h-4 w-4" /> {sub.title}
-                      </div>
-                      <StructuredMarkdown content={sub.content} />
-                    </div>
-                  )
-                })}
-              </div>
-            </section>
-          )}
-
-          {/* HIGHLIGHTS */}
-          {highlightsSub && (
-            <section id="highlights" className="scroll-mt-[132px]">
-              <div className="mb-4">
-                <p className="text-[10px] font-semibold uppercase tracking-[0.16em]" style={{ color: '#ff9a83' }}>Local character</p>
-                <h2 className="text-2xl font-semibold sm:text-3xl" style={{ fontFamily: "'Fraunces', Georgia, serif", color: '#f2efe8' }}>
-                  Highlights &amp; local tips
-                </h2>
-              </div>
-              <div className="rounded-2xl border p-5 sm:p-7" style={{ borderColor: 'rgba(255,255,255,0.08)', background: '#101012' }}>
-                <div className="mb-2 flex items-center gap-2 text-xs font-semibold uppercase tracking-[0.12em]" style={{ color: '#ff9a83' }}>
-                  <Sparkles className="h-4 w-4" /> {highlightsSub.title}
-                </div>
-                <StructuredMarkdown content={highlightsSub.content} />
-              </div>
-            </section>
-          )}
-
+        <div className="space-y-10">          
           {/* ITINERARY */}
           <section id="itinerary" className="scroll-mt-[132px]">
             <div className="mb-4 flex flex-wrap items-end justify-between gap-4">

@@ -28,15 +28,20 @@ class RateLimitedLLM:
             self.configuration_error = configuration_error or f"{key_name} is not configured. Add it to the backend environment and restart the server."
             return
 
+        reasoning_effort = os.getenv("OPENROUTER_REASONING_EFFORT", "low").strip()
+        client_kwargs = dict(
+            model=self.model,
+            temperature=0.7,
+            api_key=api_key,
+            base_url="https://openrouter.ai/api/v1",
+            max_tokens=max_tokens,
+            max_retries=0,
+        )
+        if reasoning_effort:
+            client_kwargs["extra_body"] = {"reasoning": {"effort": reasoning_effort}}
+
         try:
-            self.client = ChatOpenAI(
-                model=self.model,
-                temperature=0.7,
-                api_key=api_key,
-                base_url="https://openrouter.ai/api/v1",
-                max_tokens=max_tokens,
-                max_retries=0,
-            )
+            self.client = ChatOpenAI(**client_kwargs)
         except Exception as exc:
             self.configuration_error = f"Could not initialize the OpenRouter client: {exc}"
 
@@ -111,14 +116,14 @@ _KEYS = {
     "secondary": ("OPENROUTER_API_KEY_2", os.getenv("OPENROUTER_API_KEY_2", "").strip()),
 }
 
-# Keep specialist calls split across both keys. The itinerary gets extra room
-# for longer trips; the remaining tasks stay concise.
+# Keep specialist calls split across both keys. Token budgets leave headroom
+# for reasoning models so final outputs are never truncated.
 _AGENT_CONFIG = {
-    "destination_agent": ("primary", 650),
-    "itinerary_agent": ("secondary", 2600),
-    "budget_agent": ("primary", 550),
-    "hotel_agent": ("primary", 550),
-    "weather_agent": ("secondary", 450),
+    "destination_agent": ("primary", 1400),
+    "itinerary_agent": ("secondary", 3500),
+    "budget_agent": ("primary", 1400),
+    "hotel_agent": ("primary", 1400),
+    "weather_agent": ("secondary", 1200),
 }
 _clients: dict[tuple[str, int], RateLimitedLLM] = {}
 

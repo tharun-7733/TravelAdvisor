@@ -219,14 +219,14 @@ export function extractFirstMarkdownTable(markdown: string): MarkdownTableResult
       .split('|')
       .map(cell => cell.trim().replace(/\\\|/g, '|'))
 
-  const isSeparator = (line: string) => /^\|?\s*:?-{2,}.*\|\s*:?-{2,}/.test(line.trim())
+  const isSeparator = (line: string) => /^\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)+\|?$/.test(line.trim())
 
   for (let i = 0; i < lines.length - 1; i++) {
-    if (lines[i].trim().startsWith('|') && lines[i + 1]?.trim().startsWith('|') && isSeparator(lines[i + 1])) {
+    if (lines[i].includes('|') && isSeparator(lines[i + 1] ?? '')) {
       const headers = parseCells(lines[i])
       const rows: string[][] = []
       let j = i + 2
-      while (j < lines.length && lines[j].trim().startsWith('|')) {
+      while (j < lines.length && lines[j].includes('|') && lines[j].trim() !== '') {
         const cells = parseCells(lines[j])
         if (cells.some(c => c.length > 0)) {
           rows.push(cells)
@@ -289,13 +289,29 @@ export function parseBudgetBreakdown(markdown: string): ParsedBudget {
   }
 
   const catIdx = findColumnIndex(table.headers, [/category/, /item/, /expense/], 0)
-  const costIdx = findColumnIndex(table.headers, [/cost/, /estimate/, /amount/, /price/], 1)
-  const notesIdx = findColumnIndex(table.headers, [/note/, /detail/, /comment/], 2)
+  const notesIdx = findColumnIndex(table.headers, [/note/, /detail/, /comment/], -1)
+  const costIndices = table.headers
+    .map((h, idx) => ({ h: h.toLowerCase(), idx }))
+    .filter(({ h, idx }) => idx !== catIdx && idx !== notesIdx && /cost|estimate|amount|price|usd|eur|jpy|gbp|inr|total/.test(h))
+    .map(({ idx }) => idx)
+
+  if (costIndices.length === 0) {
+    const fallbackCost = table.headers.findIndex((_, idx) => idx !== catIdx && idx !== notesIdx)
+    if (fallbackCost >= 0) costIndices.push(fallbackCost)
+  }
+
+  const effectiveNotesIdx =
+    notesIdx >= 0
+      ? notesIdx
+      : table.headers.findIndex((_, idx) => idx !== catIdx && !costIndices.includes(idx))
 
   const allRows: BudgetRow[] = table.rows.map(row => {
     const category = (row[catIdx] ?? '').replace(/[*_`]/g, '').trim()
-    const estimatedCost = (row[costIdx] ?? '').replace(/[*_`]/g, '').trim()
-    const notes = (row[notesIdx] ?? '').trim()
+    const estimatedCost = costIndices
+      .map(idx => (row[idx] ?? '').replace(/[*_`]/g, '').trim())
+      .filter(Boolean)
+      .join(' · ')
+    const notes = effectiveNotesIdx >= 0 ? (row[effectiveNotesIdx] ?? '').trim() : ''
     const isTotal = /\btotal\b/i.test(category)
     return { category, estimatedCost, notes, isTotal }
   })

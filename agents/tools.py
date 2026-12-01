@@ -268,11 +268,38 @@ def _wttr_fallback(latitude: float, longitude: float, start_date: date, end_date
 
 
 def prefetch_trip_context(destination: str, travel_dates: str) -> dict:
-    """Resolve deterministic trip duration and primary geocoding once per request."""
+    """Resolve deterministic trip duration, geocoding, country currency, and USD FX rate once per request."""
     context: dict = {"parsed_dates": parse_trip_dates(travel_dates)}
     geo = _geocode_place(destination)
     if geo:
         context["geo"] = geo
+        country_query = geo.get("country_code") or geo.get("country")
+        if country_query:
+            country = _lookup_country(country_query)
+            if country:
+                currencies = [
+                    {"code": c.get("code"), "name": c.get("name"), "symbol": c.get("symbol")}
+                    for c in (country.get("currencies") or [])
+                    if c.get("code")
+                ]
+                context["country_info"] = {
+                    "name": country.get("name"),
+                    "alpha2Code": country.get("alpha2Code"),
+                    "capital": country.get("capital"),
+                    "region": country.get("region"),
+                    "languages": [l.get("name") for l in (country.get("languages") or []) if l.get("name")],
+                    "currencies": currencies,
+                    "timezones": country.get("timezones", []),
+                }
+                local_code = currencies[0]["code"] if currencies else None
+                if local_code and local_code != "USD":
+                    try:
+                        fx = _get_json("https://open.er-api.com/v6/latest/USD")
+                        rate = (fx.get("rates") or {}).get(local_code)
+                        if rate is not None:
+                            context["fx_usd"] = {"to": local_code, "rate": rate}
+                    except Exception as exc:
+                        logger.debug("Prefetch FX failed for %s: %s", local_code, exc)
     return context
 
 

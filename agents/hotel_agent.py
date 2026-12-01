@@ -11,6 +11,7 @@ def run_hotel_agent(state: dict) -> dict:
     destination_info = state.get("destination_info", "")[:600]
     ctx = state.get("trip_context") or {}
     geo = ctx.get("geo")
+    country_info = ctx.get("country_info") or {}
     parsed = ctx.get("parsed_dates") or parse_trip_dates(travel_dates)
 
     duration_note = (
@@ -24,22 +25,24 @@ def run_hotel_agent(state: dict) -> dict:
             f"\nVerified location: city={geo.get('name')}, country={geo.get('country')}, "
             f"lat={geo.get('latitude')}, lon={geo.get('longitude')}."
         )
+    currencies = country_info.get("currencies") or []
+    if currencies:
+        geo_hint += f" Local currency: {currencies[0].get('code')} ({currencies[0].get('symbol')})."
 
     llm, tools = llm_with_tools("hotel_agent")
 
     system = SystemMessage(content="""You are a careful accommodation researcher with access to real data tools.
 
 WORKFLOW — be fast and thorough:
-1. Call `search_hotels_in_area` and `get_local_currency` together in a single parallel tool turn (skip `geocode_location` if city and country are already verified below).
-2. Using the tool results, recommend 3 accommodation options.
+1. Call `search_hotels_in_area` to confirm neighborhood context (skip `geocode_location` and `get_local_currency` if city, country, and currency are already verified below).
+2. Using the location data, recommend 3 accommodation options.
 
-Return a concise Markdown table with columns: Property | Area | Style | Approx. nightly rate | Why it fits.
-Clearly label estimates and do not claim availability or live prices.
-Base your area and neighborhood recommendations on the real location data from your tools.""")
+Return a concise Markdown table with columns: `| Property | Area | Style | Approx. nightly rate | Why it fits |`
+Clearly label estimates and do not claim availability or live prices.""")
 
     human = HumanMessage(content=f"""Recommend 3 places to stay in {destination} for {travelers} traveler(s) for {travel_dates}{duration_note} with a {budget_range} budget.{geo_hint}
 Context: {destination_info}
-Call your tools in parallel first, then recommend 3 options suited to the budget, mixing value and one distinctive stay when appropriate. Keep each row concise.""")
+Recommend 3 options suited to the budget, mixing value and one distinctive stay when appropriate. Keep each row concise.""")
 
     response = run_tool_loop(llm, tools, [system, human])
     return {"hotel_recommendations": response.content}
