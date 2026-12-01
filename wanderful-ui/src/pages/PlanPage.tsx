@@ -1,9 +1,7 @@
 import { useState } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { MapPin, Calendar, Users, Wallet, Loader2, ArrowRight, History, Trash2, Clock } from 'lucide-react'
+import { MapPin, Calendar, Users, Wallet, Loader2, ArrowRight } from 'lucide-react'
 import Header from '../components/Header'
-import { parseTripDates } from '../utils/guideParser'
-import { clearTripHistory, deleteTripFromHistory, loadTripHistory, saveTripToHistory, type StoredTripData } from '../utils/tripHistory'
 
 export default function PlanPage() {
   const navigate = useNavigate()
@@ -17,7 +15,6 @@ export default function PlanPage() {
   const [loading, setLoading] = useState(false)
   const [statusMsg, setStatusMsg] = useState('')
   const [error, setError] = useState('')
-  const [savedTrips, setSavedTrips] = useState<StoredTripData[]>(() => loadTripHistory())
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
@@ -71,9 +68,7 @@ export default function PlanPage() {
               } else if (data.type === 'agent_done') {
                 setStatusMsg(`${data.label} completed their task...`)
               } else if (data.type === 'complete') {
-                const stored = saveTripToHistory(data)
-                setSavedTrips(loadTripHistory())
-                navigate(`/result/${stored.id}`, { state: stored })
+                navigate('/result', { state: data })
                 return
               } else if (data.type === 'error') {
                 setError(data.message)
@@ -255,81 +250,6 @@ export default function PlanPage() {
             </button>
           </form>
         </div>
-
-        {/* Previously analyzed trips */}
-        {savedTrips.length > 0 && (
-          <section className="mt-10 w-full max-w-2xl">
-            <div className="mb-4 flex items-center justify-between gap-3">
-              <div className="flex items-center gap-2">
-                <History className="h-4 w-4 text-white/60" />
-                <h2 className="text-sm font-semibold uppercase tracking-[0.12em] text-white/75">
-                  Previously analyzed trips ({savedTrips.length})
-                </h2>
-              </div>
-              <button
-                type="button"
-                onClick={() => setSavedTrips(clearTripHistory())}
-                className="text-xs text-white/45 transition-colors hover:text-white/80"
-              >
-                Clear all
-              </button>
-            </div>
-
-            <div className="grid gap-3 sm:grid-cols-2">
-              {savedTrips.map(trip => {
-                const summary = parseTripDates(trip.travel_dates, trip.total_days, trip.total_nights)
-                const savedDate = new Date(trip.createdAt).toLocaleDateString(undefined, {
-                  month: 'short',
-                  day: 'numeric',
-                })
-                return (
-                  <div
-                    key={trip.id}
-                    className="group relative flex flex-col justify-between rounded-2xl border border-white/[0.08] bg-[#111] p-4 transition-colors hover:border-white/20"
-                  >
-                    <button
-                      type="button"
-                      onClick={() => navigate(`/result/${trip.id}`, { state: trip })}
-                      className="text-left"
-                    >
-                      <div className="pr-7 text-base font-semibold text-white group-hover:text-[#ff9a83] transition-colors">
-                        {trip.destination || 'Saved Trip'}
-                      </div>
-                      <div className="mt-1.5 flex flex-wrap items-center gap-2 text-xs text-white/55">
-                        <span>{summary.formattedRange}</span>
-                        {summary.totalDays !== null && (
-                          <span className="rounded-full bg-white/[0.06] px-2 py-0.5 text-[11px] text-white/75">
-                            {summary.totalDays}d{summary.totalNights !== null ? ` / ${summary.totalNights}n` : ''}
-                          </span>
-                        )}
-                      </div>
-                      <div className="mt-3 flex items-center justify-between text-[11px] text-white/40">
-                        <span className="capitalize">
-                          {trip.travelers || 1} traveler{(trip.travelers || 1) === 1 ? '' : 's'} · {(trip.budget || 'mid-range').replace(/-/g, ' ')}
-                        </span>
-                        <span className="inline-flex items-center gap-1">
-                          <Clock className="h-3 w-3" /> {savedDate}
-                        </span>
-                      </div>
-                    </button>
-
-                    <button
-                      type="button"
-                      aria-label={`Delete ${trip.destination || 'trip'}`}
-                      onClick={e => {
-                        e.stopPropagation()
-                        setSavedTrips(deleteTripFromHistory(trip.id))
-                      }}
-                      className="absolute right-3 top-3 rounded-lg p-1.5 text-white/35 transition-colors hover:bg-white/[0.08] hover:text-red-400"
-                    >
-                      <Trash2 className="h-3.5 w-3.5" />
-                    </button>
-                  </div>
-                )
-              })}
-            </div>
-          </section>
-        )}
       </main>
     </div>
   )

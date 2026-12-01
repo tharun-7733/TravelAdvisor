@@ -1,4 +1,4 @@
-import { useLocation, useNavigate, useParams, Navigate } from 'react-router-dom'
+import { useLocation, useNavigate, Navigate } from 'react-router-dom'
 import { useEffect, useMemo, useState, Children, isValidElement, type ReactNode } from 'react'
 import {
   ArrowLeft,
@@ -30,8 +30,6 @@ import {
   LayoutList,
   Table2,
   AlertCircle,
-  History,
-  Trash2,
 } from 'lucide-react'
 import ReactMarkdown, { type Components } from 'react-markdown'
 import Header from '../components/Header'
@@ -44,17 +42,8 @@ import {
   parseTripDates,
   parseWeatherAndPacking,
 } from '../utils/guideParser'
-import {
-  deleteTripFromHistory,
-  getTripFromHistory,
-  loadTripHistory,
-  saveTripToHistory,
-  type StoredTripData,
-} from '../utils/tripHistory'
 
 interface ResultData {
-  id?: string
-  createdAt?: string
   final_plan: string
   destination?: string
   travel_dates?: string
@@ -190,27 +179,12 @@ function subsectionMeta(id: 'overview' | 'essentials' | 'highlights' | 'other') 
 export default function ResultPage() {
   const location = useLocation()
   const navigate = useNavigate()
-  const { tripId } = useParams<{ tripId?: string }>()
-  const stateData = location.state as ResultData | null
-  const data = useMemo(
-    () => stateData ?? getTripFromHistory(tripId),
-    [stateData, tripId],
-  )
-  const [savedTrips, setSavedTrips] = useState<StoredTripData[]>(() => loadTripHistory())
-  const [showSavedTrips, setShowSavedTrips] = useState(false)
+  const data = location.state as ResultData | null
   const [activeSection, setActiveSection] = useState('overview')
   const [copied, setCopied] = useState(false)
   const [selectedDayIndex, setSelectedDayIndex] = useState(0)
   const [itineraryView, setItineraryView] = useState<'explorer' | 'table'>('explorer')
   const [checkedPack, setCheckedPack] = useState<Record<number, boolean>>({})
-
-  useEffect(() => {
-    if (stateData?.final_plan && !stateData.id) {
-      saveTripToHistory(stateData)
-    }
-    setSavedTrips(loadTripHistory())
-    setShowSavedTrips(false)
-  }, [stateData, tripId])
 
   const md = data?.final_plan ?? ''
   const destination = data?.destination || md.match(/^#\s+(.+)$/m)?.[1]?.replace(/[*_`—].*$/, '').trim() || 'Your travel guide'
@@ -261,21 +235,8 @@ export default function ResultPage() {
   const parsedStays = useMemo(() => parseHotelRecommendations(staysRaw), [staysRaw])
   const parsedWeather = useMemo(() => parseWeatherAndPacking(weatherRaw), [weatherRaw])
 
-  const packStorageKey = useMemo(
-    () => `voyaura-pack:${destination.toLowerCase()}:${data?.travel_dates || 'default'}`,
-    [destination, data?.travel_dates],
-  )
-
   useEffect(() => {
-    try {
-      const stored = localStorage.getItem(packStorageKey)
-      setCheckedPack(stored ? JSON.parse(stored) : {})
-    } catch {
-      setCheckedPack({})
-    }
-  }, [packStorageKey])
-
-  useEffect(() => {
+    setCheckedPack({})
     setSelectedDayIndex(0)
   }, [md])
 
@@ -314,24 +275,11 @@ export default function ResultPage() {
     parsedItinerary.days.length !== tripDates.totalDays
 
   const togglePackItem = (index: number) => {
-    setCheckedPack(prev => {
-      const next = { ...prev, [index]: !prev[index] }
-      try {
-        localStorage.setItem(packStorageKey, JSON.stringify(next))
-      } catch {
-        // ignore storage quota errors
-      }
-      return next
-    })
+    setCheckedPack(prev => ({ ...prev, [index]: !prev[index] }))
   }
 
   const resetPackItems = () => {
     setCheckedPack({})
-    try {
-      localStorage.removeItem(packStorageKey)
-    } catch {
-      // ignore
-    }
   }
 
   const packedCount = parsedWeather.packingItems.filter((_, idx) => !!checkedPack[idx]).length
@@ -400,29 +348,13 @@ export default function ResultPage() {
       <main className="mx-auto w-full max-w-5xl px-4 pb-20 pt-[148px] sm:px-6">
         {/* Top utility actions */}
         <div className="mb-8 flex flex-wrap items-center justify-between gap-3 print:hidden">
-          <div className="flex flex-wrap items-center gap-3">
-            <button
-              onClick={() => navigate('/plan')}
-              className="flex items-center gap-2 text-xs font-medium transition-colors hover:opacity-80"
-              style={{ color: '#aaa69b' }}
-            >
-              <ArrowLeft className="h-3.5 w-3.5" /> Plan another trip
-            </button>
-
-            {savedTrips.length > 0 && (
-              <button
-                onClick={() => setShowSavedTrips(prev => !prev)}
-                className="flex items-center gap-1.5 rounded-full border px-3.5 py-1.5 text-xs font-medium transition-colors hover:bg-white/[0.08]"
-                style={{
-                  borderColor: showSavedTrips ? 'rgba(255,106,82,0.4)' : 'rgba(255,255,255,0.12)',
-                  background: showSavedTrips ? 'rgba(255,106,82,0.12)' : 'rgba(255,255,255,0.04)',
-                  color: showSavedTrips ? '#ff9a83' : '#dedacf',
-                }}
-              >
-                <History className="h-3.5 w-3.5" /> Saved trips ({savedTrips.length})
-              </button>
-            )}
-          </div>
+          <button
+            onClick={() => navigate('/plan')}
+            className="flex items-center gap-2 text-xs font-medium transition-colors hover:opacity-80"
+            style={{ color: '#aaa69b' }}
+          >
+            <ArrowLeft className="h-3.5 w-3.5" /> Plan another trip
+          </button>
 
           <div className="flex flex-wrap items-center gap-2">
             <button
@@ -449,63 +381,6 @@ export default function ResultPage() {
             </button>
           </div>
         </div>
-
-        {/* Saved trips quick switcher */}
-        {showSavedTrips && savedTrips.length > 0 && (
-          <div className="mb-8 rounded-2xl border p-4 sm:p-5 print:hidden" style={{ borderColor: 'rgba(255,255,255,0.1)', background: '#111114' }}>
-            <div className="mb-3 flex items-center justify-between">
-              <span className="text-xs font-semibold uppercase tracking-[0.12em]" style={{ color: '#c3beb2' }}>
-                Previously analyzed trips
-              </span>
-              <button
-                onClick={() => setShowSavedTrips(false)}
-                className="text-xs hover:underline"
-                style={{ color: '#9d998d' }}
-              >
-                Close
-              </button>
-            </div>
-            <div className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
-              {savedTrips.map(trip => {
-                const isCurrent = data.id ? trip.id === data.id : trip.final_plan === md
-                const summary = parseTripDates(trip.travel_dates, trip.total_days, trip.total_nights)
-                return (
-                  <div
-                    key={trip.id}
-                    className="relative flex items-start justify-between gap-2 rounded-xl border p-3 transition-colors"
-                    style={{
-                      borderColor: isCurrent ? 'rgba(255,106,82,0.45)' : 'rgba(255,255,255,0.08)',
-                      background: isCurrent ? 'rgba(255,106,82,0.08)' : '#16161a',
-                    }}
-                  >
-                    <button
-                      onClick={() => {
-                        setShowSavedTrips(false)
-                        navigate(`/result/${trip.id}`, { state: trip })
-                      }}
-                      className="min-w-0 flex-1 text-left"
-                    >
-                      <div className="truncate text-sm font-semibold" style={{ color: '#f2efe8' }}>
-                        {trip.destination || 'Saved Trip'}
-                      </div>
-                      <div className="mt-0.5 truncate text-xs" style={{ color: '#9d998d' }}>
-                        {summary.formattedRange}
-                        {summary.totalDays !== null ? ` · ${summary.totalDays}d` : ''}
-                      </div>
-                    </button>
-                    <button
-                      aria-label={`Delete ${trip.destination || 'trip'}`}
-                      onClick={() => setSavedTrips(deleteTripFromHistory(trip.id))}
-                      className="rounded-md p-1 text-white/35 transition-colors hover:bg-white/[0.08] hover:text-red-400"
-                    >
-                      <Trash2 className="h-3.5 w-3.5" />
-                    </button>
-                  </div>
-                )
-              })}
-            </div>
-          </div>
-        )}
 
         {/* HERO & TRIP SNAPSHOT */}
         <header id="overview" className="mb-10 scroll-mt-[132px]">
