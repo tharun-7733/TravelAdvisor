@@ -2,6 +2,7 @@ import json
 import logging
 from langchain_core.messages import SystemMessage, HumanMessage, ToolMessage
 from LLM import llm_with_tools
+from agents.tools import parse_trip_dates
 
 logger = logging.getLogger(__name__)
 
@@ -39,6 +40,12 @@ def run_hotel_agent(state: dict) -> dict:
     travel_dates = state["travel_dates"]
     budget_range = state["budget"]
     destination_info = state.get("destination_info", "")[:600]
+    parsed = parse_trip_dates(travel_dates)
+    duration_note = (
+        f" ({parsed['total_nights']} nights / {parsed['total_days']} days)"
+        if parsed
+        else ""
+    )
 
     llm, tools = llm_with_tools("hotel_agent")
 
@@ -54,9 +61,9 @@ Return a concise Markdown table with columns: Property | Area | Style | Approx. 
 Clearly label estimates and do not claim availability or live prices.
 Base your area and neighborhood recommendations on the real location data from your tools.""")
 
-    human = HumanMessage(content=f"""Recommend 3 places to stay in {destination} for {travelers} traveler(s) around {travel_dates} with a {budget_range} budget.
+    human = HumanMessage(content=f"""Recommend 3 places to stay in {destination} for {travelers} traveler(s) for {travel_dates}{duration_note} with a {budget_range} budget.
 Context: {destination_info}
-Use your tools to look up the location and local currency first, then recommend up to three options suited to the budget, mixing value and one distinctive stay when appropriate. Keep each row concise.""")
+Use your tools to look up the location and local currency first, then recommend 3 options suited to the budget, mixing value and one distinctive stay when appropriate. Keep each row concise.""")
 
     response = _run_tool_loop(llm, tools, [system, human])
     return {**state, "hotel_recommendations": response.content}

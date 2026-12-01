@@ -108,11 +108,11 @@ _KEYS = {
 # Keep specialist calls split across both keys. The itinerary gets extra room
 # for longer trips; the remaining tasks stay concise.
 _AGENT_CONFIG = {
-    "destination_agent": ("primary", 500),
-    "itinerary_agent": ("secondary", 1800),
-    "budget_agent": ("primary", 400),
-    "hotel_agent": ("primary", 450),
-    "weather_agent": ("secondary", 350),
+    "destination_agent": ("primary", 650),
+    "itinerary_agent": ("secondary", 2600),
+    "budget_agent": ("primary", 550),
+    "hotel_agent": ("primary", 550),
+    "weather_agent": ("secondary", 450),
 }
 _clients: dict[tuple[str, int], RateLimitedLLM] = {}
 

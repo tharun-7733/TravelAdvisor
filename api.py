@@ -6,6 +6,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 from graph import build_graph
+from agents.tools import parse_trip_dates
 
 import os
 from dotenv import load_dotenv
@@ -103,10 +104,13 @@ async def stream_trip(req: TripRequest):
                     final_state = event
 
         if final_state.get("final_plan"):
+            parsed_dates = parse_trip_dates(req.travel_dates)
             yield send("complete", {
                 "final_plan": final_state["final_plan"],
                 "destination": req.destination,
                 "travel_dates": req.travel_dates,
+                "total_days": parsed_dates["total_days"] if parsed_dates else None,
+                "total_nights": parsed_dates["total_nights"] if parsed_dates else None,
                 "travelers": req.travelers,
                 "budget": req.budget,
                 "destination_info": final_state.get("destination_info", ""),

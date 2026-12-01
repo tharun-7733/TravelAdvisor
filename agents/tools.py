@@ -2,13 +2,51 @@
 
 import json
 import logging
-from datetime import date
+import re
+from datetime import date, timedelta
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 
 from langchain_core.tools import tool
 
 logger = logging.getLogger(__name__)
+
+
+def parse_trip_dates(travel_dates: str) -> dict | None:
+    """Deterministically extract ISO start/end dates, inclusive day count, and night count."""
+    matches = re.findall(r"\b\d{4}-\d{2}-\d{2}\b", travel_dates or "")
+    parsed_dates: list[date] = []
+    for raw in matches:
+        try:
+            d = date.fromisoformat(raw)
+            parsed_dates.append(d)
+        except ValueError:
+            continue
+
+    if not parsed_dates:
+        return None
+
+    start = parsed_dates[0]
+    end = parsed_dates[1] if len(parsed_dates) > 1 else parsed_dates[0]
+    if end < start:
+        start, end = end, start
+
+    nights = (end - start).days
+    total_days = nights + 1
+    day_schedule = [
+        {
+            "day": idx + 1,
+            "date": (start + timedelta(days=idx)).isoformat(),
+        }
+        for idx in range(min(total_days, 60))
+    ]
+    return {
+        "start_date": start.isoformat(),
+        "end_date": end.isoformat(),
+        "total_days": total_days,
+        "total_nights": nights,
+        "day_schedule": day_schedule,
+    }
 
 # ---------------------------------------------------------------------------
 # Shared HTTP helper
@@ -309,26 +347,32 @@ def search_hotels_in_area(city: str, country: str, budget_level: str) -> str:
 
 @tool
 def calculate_trip_days(start_date: str, end_date: str) -> str:
-    """Calculate the number of days in a trip given start and end dates.
+    """Calculate the inclusive number of days and nights in a trip given start and end dates.
 
     Args:
         start_date: Trip start date in YYYY-MM-DD format.
         end_date: Trip end date in YYYY-MM-DD format.
 
     Returns:
-        JSON with the number of full days and nights.
+        JSON with total_days (inclusive), total_nights, and each numbered day with its calendar date.
     """
     try:
-        s = date.fromisoformat(start_date)
-        e = date.fromisoformat(end_date)
+        s = date.fromisoformat(start_date.strip())
+        e = date.fromisoformat(end_date.strip())
         delta = (e - s).days
         if delta < 0:
             return json.dumps({"error": "End date is before start date."})
+        total_days = delta + 1
+        days_list = [
+            {"day": i + 1, "date": (s + timedelta(days=i)).isoformat()}
+            for i in range(min(total_days, 60))
+        ]
         return json.dumps({
             "start_date": start_date,
             "end_date": end_date,
-            "total_days": delta + 1,
+            "total_days": total_days,
             "total_nights": delta,
+            "days": days_list,
         })
     except ValueError as exc:
         return json.dumps({"error": f"Invalid date format: {exc}"})
@@ -347,22 +391,45 @@ def get_daylight_hours(latitude: float, longitude: float, target_date: str) -> s
         JSON with sunrise, sunset times and total daylight hours.
     """
     try:
+        parsed = date.fromisoformat(target_date.strip())
+        today = date.today()
+        note = None
+
+        if parsed <= today:
+            endpoint = "https://archive-api.open-meteo.com/v1/archive"
+            query_date = parsed
+        elif (parsed - today).days <= 15:
+            endpoint = "https://api.open-meteo.com/v1/forecast"
+            query_date = parsed
+        else:
+            # Open-Meteo forecast only covers 16 days ahead; use same calendar date from prior year
+            endpoint = "https://archive-api.open-meteo.com/v1/archive"
+            fallback_year = today.year if date(today.year, parsed.month, min(parsed.day, 28 if parsed.month == 2 else parsed.day)) < today else today.year - 1
+            try:
+                query_date = parsed.replace(year=fallback_year)
+            except ValueError:
+                query_date = date(fallback_year, parsed.month, 28)
+            note = f"Seasonal daylight reference from {query_date.isoformat()} (astronomical daylight repeats annually)."
+
         params = {
             "latitude": latitude,
             "longitude": longitude,
-            "start_date": target_date,
-            "end_date": target_date,
+            "start_date": query_date.isoformat(),
+            "end_date": query_date.isoformat(),
             "timezone": "auto",
             "daily": "sunrise,sunset,daylight_duration",
         }
-        data = _get_json("https://api.open-meteo.com/v1/forecast?" + urlencode(params))
+        data = _get_json(endpoint + "?" + urlencode(params))
         daily = data.get("daily", {})
-        return json.dumps({
+        result = {
             "date": target_date,
             "sunrise": (daily.get("sunrise") or [None])[0],
             "sunset": (daily.get("sunset") or [None])[0],
             "daylight_seconds": (daily.get("daylight_duration") or [None])[0],
-        })
+        }
+        if note:
+            result["note"] = note
+        return json.dumps(result)
     except Exception as e:
         return json.dumps({"error": f"Daylight lookup failed: {e}"})
 

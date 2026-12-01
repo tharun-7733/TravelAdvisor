@@ -2,6 +2,7 @@ import json
 import logging
 from langchain_core.messages import SystemMessage, HumanMessage, ToolMessage
 from LLM import llm_with_tools
+from agents.tools import parse_trip_dates
 
 logger = logging.getLogger(__name__)
 
@@ -39,6 +40,12 @@ def run_budget_agent(state: dict) -> dict:
     travel_dates = state["travel_dates"]
     budget_range = state["budget"]
     itinerary = state.get("itinerary", "")[:600]
+    parsed = parse_trip_dates(travel_dates)
+    duration_note = (
+        f" ({parsed['total_days']} days / {parsed['total_nights']} nights)"
+        if parsed
+        else ""
+    )
 
     llm, tools = llm_with_tools("budget_agent")
 
@@ -55,9 +62,9 @@ State the currency and whether amounts are per person, per day, or trip total.
 Use ranges and label uncertain estimates; never imply live prices.
 Show the exchange rate you retrieved from the tool.""")
 
-    human = HumanMessage(content=f"""Give a concise budget breakdown for {travelers} traveler(s) visiting {destination} around {travel_dates} with a {budget_range} budget.
+    human = HumanMessage(content=f"""Give a concise budget breakdown for {travelers} traveler(s) visiting {destination} for {travel_dates}{duration_note} with a {budget_range} budget.
 Itinerary snippet: {itinerary}
-First look up the local currency and current exchange rates, then cover: flights, lodging, food, activities, local transport, other costs, and an estimated total. Keep the answer compact.""")
+First look up the local currency and current exchange rates, then cover: Flights, Lodging, Food & dining, Activities, Local transport, Miscellaneous, and Estimated Total. Base lodging on exact nights and daily costs on exact trip days.""")
 
     response = _run_tool_loop(llm, tools, [system, human])
     return {**state, "budget_estimate": response.content}
