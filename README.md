@@ -3,67 +3,74 @@
 [![React](https://img.shields.io/badge/React-19-blue?logo=react)](https://react.dev/)
 [![Vite](https://img.shields.io/badge/Vite-8.3-646CFF?logo=vite)](https://vitejs.dev/)
 [![Tailwind CSS](https://img.shields.io/badge/TailwindCSS-v4-38B2AC?logo=tailwindcss)](https://tailwindcss.com/)
-[![FastAPI](https://img.shields.io/badge/FastAPI-0.100+-009688?logo=fastapi)](https://fastapi.tiangolo.com/)
+[![FastAPI](https://img.shields.io/badge/FastAPI-0.110+-009688?logo=fastapi)](https://fastapi.tiangolo.com/)
 [![LangGraph](https://img.shields.io/badge/LangGraph-StateGraph-orange?logo=langchain)](https://github.com/langchain-ai/langgraph)
 [![Python](https://img.shields.io/badge/Python-3.10+-3776AB?logo=python)](https://python.org/)
 
-> **Voyaura** is an intelligent, multi-agent travel companion that coordinates a team of specialized AI agents to craft personalized, day-by-day travel guides with real-time progress streaming, budget estimates, curated accommodations, and local insights.
+> **Voyaura** is an intelligent, multi-agent travel companion that coordinates a team of specialized, tool-calling AI agents to craft personalized, day-by-day travel guides grounded in live weather, currency, and geographic data—with real-time progress streaming, budget estimates, curated accommodations, and local insights.
 
 ---
 
 ## 🌟 Features
 
 - 🤖 **Multi-Agent Orchestration**: Built with **LangGraph**, where a supervisor agent coordinates specialized agents for destination research, itinerary pacing, budget analysis, hotel scouting, and weather forecasting.
-- ⚡ **Real-Time Streaming**: Live Server-Sent Events (SSE) update the frontend as each individual specialist agent finishes their research.
+- 🔧 **Per-Agent Tool Calling**: Each specialist agent uses `llm_with_tools(agent_name)` with dedicated LangChain `@tool` bindings and an iterative tool-execution loop (`_run_tool_loop`) to fetch real data instead of guessing:
+  - **Open-Meteo** (geocoding, 16-day forecast, historical archive, daylight duration)
+  - **REST Countries** (country facts, languages, timezones, local currencies)
+  - **ExchangeRate API** (live currency conversion rates)
+  - **OpenStreetMap Nominatim** (reverse geocoding & neighborhood context)
+- ⚡ **Real-Time Streaming**: Live Server-Sent Events (SSE) update the frontend as each individual specialist agent finishes its research.
 - 🎨 **Modern Minimalist UI**: Sleek dark aesthetic built with React 19, Tailwind CSS v4, Lucide icons, and responsive layouts.
 - 💻 **Dual Mode Support**:
   - **Web Application**: Interactive web interface running on Vite (`http://localhost:5173`).
   - **CLI Tool**: Interactive terminal application (`python main.py`) that exports `.txt` travel guides.
-- 🛡️ **LLM Error Handling**: Powered by Groq's ultra-fast Llama 3 models, with rate limiting, one retry for transient errors, and clear configuration/provider errors instead of fabricated travel results.
-- 📤 **Shareable Itineraries**: Native web share integration and formatted Markdown rendering for easy reading and export.
+- 🛡️ **Split-Key Routing & Error Handling**: Powered by **OpenRouter** (`RateLimitedLLM` and `_ToolBoundLLM`), routing specialist agents across two distinct API keys with rate limiting, one retry for transient errors, and explicit configuration/provider error reporting instead of fabricated travel results.
+- 📤 **Shareable Itineraries**: Native web share integration and formatted Markdown rendering with section navigation for easy reading and export.
 
 ---
 
 ## 🏗️ Multi-Agent Architecture
 
-Voyaura models travel planning as a collaborative graph workflow:
+Voyaura models travel planning as a collaborative graph workflow where each specialist executes its own tool-calling loop before returning results to the supervisor:
 
 ```mermaid
 flowchart TD
     User([User Request]) --> Supervisor[🧭 Supervisor Agent]
-    
-    subgraph Specialist Agents
+
+    subgraph Specialist Agents ["Specialist Agents (with Tool Calling)"]
         Supervisor --> Dest[🗺️ Destination Expert]
         Dest --> Supervisor
-        
+
         Supervisor --> Itin[📅 Itinerary Planner]
         Itin --> Supervisor
-        
+
         Supervisor --> Budg[💰 Budget Analyst]
         Budg --> Supervisor
-        
+
         Supervisor --> Hotel[🏨 Hotel Scout]
         Hotel --> Supervisor
-        
+
         Supervisor --> Weather[🌤️ Weather Advisor]
         Weather --> Supervisor
     end
-    
+
     Supervisor --> Compile[✍️ Master Guide Compiler]
     Compile --> Result([Final Comprehensive Guide])
 ```
 
-### The Specialist Team
+### The Specialist Team & Bound Tools
 
-| Agent | Responsibility |
-| :--- | :--- |
-| **🧭 Supervisor** | Determines execution order, passes state context, and tracks completed agent milestones. |
-| **🗺️ Destination Expert** | Uncovers historical context, must-see landmarks, hidden neighborhood gems, and cultural etiquette. |
-| **📅 Itinerary Planner** | Designs realistic day-by-day schedules with balanced pacing, meal spots, and evening activities. |
-| **💰 Budget Analyst** | Estimates expenses across flights, accommodation, dining, transit, and activities according to selected budget tier (*Budget*, *Mid-range*, or *Luxury*). |
-| **🏨 Hotel Scout** | Handpicks 3 distinctive properties highlighting neighborhood advantages, atmosphere, and estimated nightly rates. |
-| **🌤️ Weather Advisor** | Delivers seasonal climate forecasts, practical packing checklists, and weather advisory warnings. |
-| **✍️ Guide Compiler** | Synthesizes all specialist reports into a single, beautifully formatted, personal travel guide. |
+All tool bindings are registered in `AGENT_TOOLS` inside [`agents/tools.py`](agents/tools.py) and attached per agent via `llm_with_tools()` in [`LLM.py`](LLM.py).
+
+| Agent | Key Slot (`max_tokens`) | Bound Tools | Responsibility |
+| :--- | :--- | :--- | :--- |
+| **🧭 Supervisor** | — | — | Determines execution order, passes state context, and tracks completed agent milestones. |
+| **🗺️ Destination Expert** | `OPENROUTER_API_KEY` (`500`) | `search_country_info`, `geocode_location`, `search_nearby_places` | Looks up country/location facts and summarizes overview, entry/visa checks, highlights, and local tips. |
+| **📅 Itinerary Planner** | `OPENROUTER_API_KEY_2` (`1800`) | `calculate_trip_days`, `get_daylight_hours`, `geocode_location` | Calculates exact trip length and daylight hours to build realistic day-by-day schedules. |
+| **💰 Budget Analyst** | `OPENROUTER_API_KEY` (`400`) | `convert_currency`, `get_local_currency`, `geocode_location` | Retrieves local currency and live exchange rates, then estimates costs across trip categories. |
+| **🏨 Hotel Scout** | `OPENROUTER_API_KEY` (`450`) | `search_hotels_in_area`, `geocode_location`, `get_local_currency` | Resolves city/area context and local currency to recommend 3 stays matched to the budget tier. |
+| **🌤️ Weather Advisor** | `OPENROUTER_API_KEY_2` (`350`) | `geocode_location`, `get_weather_forecast`, `get_historical_weather` | Geocodes the destination and fetches either live 16-day forecast or historical archive weather and packing notes. |
+| **✍️ Guide Compiler** | — | — | Synthesizes all specialist reports into a structured Markdown travel guide without an extra LLM call. |
 
 ---
 
@@ -71,28 +78,36 @@ flowchart TD
 
 ```
 Travel_advisor/
-├── agents/                       # Specialized LangGraph agent definitions
-│   ├── supervisor.py             # Supervisor router & guide compiler
+├── agents/                       # Specialized LangGraph agents & tool registry
+│   ├── __init__.py
+│   ├── tools.py                  # LangChain @tool definitions & AGENT_TOOLS registry
+│   ├── supervisor.py             # Supervisor router & master guide compiler
 │   ├── destination_agent.py      # Destination overview & cultural highlights
 │   ├── itinerary_agent.py        # Day-by-day itinerary builder
-│   ├── budget_agent.py           # Financial estimations & breakdowns
-│   ├── hotel_agent.py            # Accommodation recommendations
-│   └── weather_agent.py          # Weather forecasts & packing checklists
+│   ├── budget_agent.py           # Currency-aware financial breakdowns
+│   ├── hotel_agent.py            # Area-grounded accommodation recommendations
+│   ├── weather_agent.py          # Tool-calling weather forecast/archive & packing notes
+│   └── weather_provider.py       # Standalone Open-Meteo helper module
 ├── wanderful-ui/                 # Frontend React + Vite application
 │   ├── src/
-│   │   ├── components/           # Header, navigation, and UI components
+│   │   ├── components/
+│   │   │   └── Header.tsx        # Shared navigation header
 │   │   ├── pages/
 │   │   │   ├── HeroPage.tsx      # Landing page with video background
 │   │   │   ├── PlanPage.tsx      # Travel input form with live SSE progress
-│   │   │   ├── ResultPage.tsx    # Formatted Markdown guide display
-│   │   │   └── AboutPage.tsx     # Project and team overview
+│   │   │   ├── ResultPage.tsx    # Formatted Markdown guide with section navigation
+│   │   │   └── AboutPage.tsx     # Project and architecture overview
+│   │   ├── App.tsx               # Client-side routing
+│   │   ├── main.tsx              # React entry point
 │   │   └── index.css             # Tailwind v4 theme and font definitions
 │   ├── package.json              # Frontend scripts & dependencies
+│   ├── vercel.json               # Vercel deployment configuration
 │   └── vite.config.ts            # Vite configuration (port 5173)
 ├── api.py                        # FastAPI backend serving SSE stream endpoint
 ├── graph.py                      # LangGraph StateGraph definition & edge wiring
-├── LLM.py                        # LLM provider configuration & safe fallback wrapper
+├── LLM.py                        # OpenRouter clients (llm_for_agent & llm_with_tools)
 ├── main.py                       # Interactive Terminal CLI interface
+├── requirements.txt              # Python backend dependencies
 └── .env                          # API keys and environment variables
 ```
 
@@ -124,7 +139,7 @@ Travel_advisor/
 
 3. **Install Python dependencies**:
    ```bash
-   pip install fastapi uvicorn langgraph langchain langchain-core langchain-openai pydantic python-dotenv
+   pip install -r requirements.txt
    ```
 
 4. **Configure Environment Variables**:
@@ -134,7 +149,7 @@ Travel_advisor/
    OPENROUTER_API_KEY_2="your-second-openrouter-api-key-here"
    OPENROUTER_MODEL="openai/gpt-oss-120b"
    ```
-   > *Both API keys are required and must be distinct. Destination research, budget analysis, and hotel recommendations use `OPENROUTER_API_KEY`; itinerary and weather agents use `OPENROUTER_API_KEY_2`. The backend reports a configuration error instead of silently sending every agent through one key. The final guide is assembled from these agent results without an extra model call. OPENROUTER_MODEL is optional and defaults to `openai/gpt-oss-120b`. Choose a model ID available on OpenRouter.*
+   > *Both API keys are required and must be distinct. Destination research, budget analysis, and hotel recommendations use `OPENROUTER_API_KEY`; itinerary and weather agents use `OPENROUTER_API_KEY_2`. The backend reports a configuration error instead of silently sending every agent through one key. The final guide is assembled from these agent results without an extra model call. `OPENROUTER_MODEL` is optional and defaults to `openai/gpt-oss-120b` (choose a tool-calling–capable model ID available on OpenRouter). All external data tools (Open-Meteo, REST Countries, ExchangeRate API, Nominatim) work without additional API keys.*
 
 5. **Start the FastAPI server**:
    ```bash
@@ -205,6 +220,10 @@ Initiates the multi-agent planning workflow and streams updates over SSE.
   {
     "type": "complete",
     "final_plan": "# Complete Travel Guide...",
+    "destination": "Kyoto, Japan",
+    "travel_dates": "October 2026",
+    "travelers": 2,
+    "budget": "mid-range",
     "destination_info": "...",
     "itinerary": "...",
     "budget_estimate": "...",
@@ -217,13 +236,13 @@ Initiates the multi-agent planning workflow and streams updates over SSE.
   {"type": "error", "message": "Error details..."}
   ```
 
-### `GET /api/health`
-Healthcheck endpoint returning server status.
+### `GET /`, `GET /health`, `GET /api/health`
+Healthcheck endpoints returning server status.
 
 ```json
 {
   "status": "ok",
-  "service": "Wanderful Travel Advisor"
+  "service": "Voyaura Travel Advisor"
 }
 ```
 
@@ -231,9 +250,10 @@ Healthcheck endpoint returning server status.
 
 ## 🛠️ Tech Stack
 
-- **Frontend**: React 19, TypeScript, Tailwind CSS v4, Lucide React, React Router v7, React Markdown.
-- **Backend**: FastAPI, Uvicorn, LangGraph, LangChain, OpenAI-compatible client for OpenRouter.
+- **Frontend**: React 19, TypeScript, Tailwind CSS v4, Lucide React, React Router v7, React Markdown, Vite 8.
+- **Backend**: FastAPI, Uvicorn, LangGraph, LangChain (`@tool` / `bind_tools`), `langchain-openai` for OpenRouter.
 - **LLM**: OpenRouter model configured by `OPENROUTER_MODEL` (defaults to `openai/gpt-oss-120b`).
+- **External Data APIs (Tools)**: Open-Meteo (Geocoding, Forecast, Archive), REST Countries, ExchangeRate API (`open.er-api.com`), OpenStreetMap Nominatim.
 
 ---
 

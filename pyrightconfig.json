@@ -1,0 +1,9 @@
+{
+  "venvPath": ".",
+  "venv": "myenv",
+  "exclude": [
+    "myenv",
+    "wanderful-ui",
+    "**/__pycache__"
+  ]
+}
