@@ -10,6 +10,7 @@ export default function App() {
       <Route path="/" element={<HeroPage />} />
       <Route path="/plan" element={<PlanPage />} />
       <Route path="/result" element={<ResultPage />} />
+      <Route path="/result/:tripId" element={<ResultPage />} />
       <Route path="/about" element={<AboutPage />} />
       <Route path="*" element={<Navigate to="/" replace />} />
     </Routes>
