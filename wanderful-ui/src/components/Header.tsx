@@ -33,9 +33,9 @@ export default function Header() {
         <span style={{ fontFamily: '"Dirtyline", sans-serif' }}>Voyaura</span><sup className="text-[10px] ml-0.5 align-super opacity-70">TM</sup>
       </button>
 
-      {/* Nav – absolutely centred */}
+      {/* Nav – slightly left of centre */}
       <nav
-        className="liquid-glass rounded-full px-2 py-1.5 flex items-center gap-0.5 absolute left-1/2"
+        className="liquid-glass rounded-full px-2 py-1.5 flex items-center gap-0.5 absolute left-1/2 sm:left-[46%]"
         style={{ transform: 'translateX(-50%)' }}
       >
         {NAV_LINKS.map(({ label, href }) => {
