@@ -8,7 +8,7 @@ export interface TripDateSummary {
 }
 
 export interface DestinationSubsection {
-  id: 'overview' | 'essentials' | 'highlights' | 'other'
+  id: 'overview' | 'essentials' | 'other'
   title: string
   content: string
 }
@@ -177,7 +177,6 @@ export function parseDestinationSubsections(markdown: string): DestinationSubsec
     const lower = title.toLowerCase()
     if (/quick.?look|overview|snapshot/.test(lower)) return 'overview'
     if (/getting there|legal|visa|flight|transport|logistic|essential/.test(lower)) return 'essentials'
-    if (/highlight|tip|culture|neighbor/.test(lower)) return 'highlights'
     return 'other'
   }
 

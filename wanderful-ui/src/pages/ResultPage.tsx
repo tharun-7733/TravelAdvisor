@@ -217,8 +217,8 @@ export default function ResultPage() {
 
   const destinationSubsections = useMemo(() => {
     const subs = parseDestinationSubsections(destinationRaw)
-    const order: Record<string, number> = { overview: 0, essentials: 1, highlights: 2, other: 3 }
-    return [...subs].sort((a, b) => (order[a.id] ?? 3) - (order[b.id] ?? 3))
+    const order: Record<string, number> = { overview: 0, essentials: 1, other: 2 }
+    return [...subs].sort((a, b) => (order[a.id] ?? 2) - (order[b.id] ?? 2))
   }, [destinationRaw])
 
   const parsedBudget = useMemo(() => parseBudgetBreakdown(budgetRaw), [budgetRaw])

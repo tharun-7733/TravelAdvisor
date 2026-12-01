@@ -36,8 +36,7 @@ WORKFLOW — be fast and thorough:
 
 Return Markdown under these exact headings:
 - `### Quick-look overview` — key facts (currency, language, timezone, visa notes)
-- `### Getting there & legal basics` — transport, entry requirements, insurance
-- `### Highlights & local tips` — top things to do, neighborhoods, culture, safety
+- `### Getting there & legal basics` — transport, entry requirements, insurance, connectivity, and safety
 
 Use compact bullets or a small Markdown table where useful. Only state facts backed by tool results or verified context. Mark details that need official verification.""")
 
