@@ -1,60 +1,40 @@
-import json
-import logging
-from langchain_core.messages import SystemMessage, HumanMessage, ToolMessage
+from langchain_core.messages import SystemMessage, HumanMessage
 from LLM import llm_with_tools
-
-logger = logging.getLogger(__name__)
-
-
-def _run_tool_loop(llm, tools, messages, max_rounds: int = 5):
-    """Call the LLM, execute any tool calls it requests, feed results back,
-    and repeat until it produces a final text response (or we hit max_rounds)."""
-    tools_by_name = {t.name: t for t in tools}
-
-    for _ in range(max_rounds):
-        response = llm.invoke(messages)
-
-        if not response.tool_calls:
-            return response  # final text answer
-
-        messages.append(response)
-
-        for call in response.tool_calls:
-            tool_fn = tools_by_name.get(call["name"])
-            if tool_fn is None:
-                result = json.dumps({"error": f"Unknown tool: {call['name']}"})
-            else:
-                try:
-                    result = tool_fn.invoke(call["args"])
-                except Exception as exc:
-                    result = json.dumps({"error": f"Tool '{call['name']}' failed: {exc}"})
-            messages.append(ToolMessage(content=result, tool_call_id=call["id"]))
-
-    return llm.invoke(messages)  # final fallback call without expecting tools
+from agents.tools import parse_trip_dates, run_tool_loop
 
 
 def run_weather_agent(state: dict) -> dict:
     destination = state["destination"]
     travel_dates = state["travel_dates"]
+    ctx = state.get("trip_context") or {}
+    geo = ctx.get("geo")
+    parsed = ctx.get("parsed_dates") or parse_trip_dates(travel_dates)
+
+    coord_hint = ""
+    if geo:
+        coord_hint = (
+            f"\nVerified coordinates: {geo.get('name')}, {geo.get('country')} "
+            f"(latitude={geo.get('latitude')}, longitude={geo.get('longitude')}, timezone={geo.get('timezone')})."
+        )
+    date_hint = ""
+    if parsed:
+        date_hint = f"\nExact dates: start_date={parsed['start_date']}, end_date={parsed['end_date']}."
 
     llm, tools = llm_with_tools("weather_agent")
 
     system = SystemMessage(content="""You are a careful travel weather analyst with access to real weather tools.
 
-WORKFLOW — follow these steps exactly:
-1. Call `geocode_location` with the destination city to get its coordinates.
-2. Determine whether the travel dates are in the past or in the future.
-   - For future dates (within 16 days): call `get_weather_forecast`.
-   - For past dates: call `get_historical_weather`.
-3. Once you have the weather data, summarize it in clear travel terms.
+WORKFLOW — be fast and accurate:
+1. If latitude and longitude are already provided below, skip `geocode_location` and immediately call `get_weather_forecast` (for future or current trips — it automatically handles seasonal archive fallback beyond 16 days) or `get_historical_weather` (for past dates). Otherwise call `geocode_location` first.
+2. Summarize the tool data in clear travel terms.
 
 Use ONLY the data returned by your tools. Do not invent temperatures, rain, wind, or forecasts.
+If the tool returns seasonal archive data, clearly state that it is a historical seasonal baseline, not a live forecast.
 If a field is missing, say it was not available.
 Use the headings `### Conditions` and `### Packing notes`, with concise bullets.""")
 
-    human = HumanMessage(content=f"""Get weather information for {destination} during {travel_dates}.
-Geocode the location first, then fetch the appropriate weather data (forecast or historical).
-Summarize the results with practical travel packing advice.""")
+    human = HumanMessage(content=f"""Get weather information for {destination} during {travel_dates}.{coord_hint}{date_hint}
+Fetch the weather data and summarize the conditions and practical packing advice.""")
 
-    response = _run_tool_loop(llm, tools, [system, human])
-    return {**state, "weather_info": response.content}
+    response = run_tool_loop(llm, tools, [system, human])
+    return {"weather_info": response.content}

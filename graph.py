@@ -1,12 +1,21 @@
-from typing import TypedDict
-from langgraph.graph import StateGraph, END
+from typing import Annotated, NotRequired, TypedDict
+from langgraph.graph import StateGraph, START, END
 
-from agents.supervisor import run_supervisor, compile_final_plan
+from agents.supervisor import compile_final_plan
 from agents.destination_agent import run_destination_agent
 from agents.itinerary_agent import run_itinerary_agent
 from agents.budget_agent import run_budget_agent
 from agents.hotel_agent import run_hotel_agent
 from agents.weather_agent import run_weather_agent
+from agents.tools import prefetch_trip_context
+
+
+def _merge_completed(existing: list[str] | None, new_items: list[str] | None) -> list[str]:
+    merged = list(existing or [])
+    for item in new_items or []:
+        if item not in merged:
+            merged.append(item)
+    return merged
 
 
 class TravelState(TypedDict):
@@ -14,6 +23,7 @@ class TravelState(TypedDict):
     travelers: int
     travel_dates: str
     budget: str
+    trip_context: NotRequired[dict]
     destination_info: str
     itinerary: str
     budget_estimate: str
@@ -21,53 +31,48 @@ class TravelState(TypedDict):
     weather_info: str
     final_plan: str
     next: str
-    completed_agents: list
+    completed_agents: Annotated[list[str], _merge_completed]
+
+
+def prefetch_node(state: TravelState) -> dict:
+    ctx = prefetch_trip_context(state["destination"], state["travel_dates"])
+    return {"trip_context": ctx}
 
 
 def wrap_agent(agent_fn, agent_name: str):
-    def node(state: TravelState) -> TravelState:
+    def node(state: TravelState) -> dict:
         result = agent_fn(state)
-        completed = result.get("completed_agents", list(state.get("completed_agents", [])))
-        if agent_name not in completed:
-            completed = completed + [agent_name]
-        return {**result, "completed_agents": completed}
+        return {**result, "completed_agents": [agent_name]}
     return node
-
-
-def route_next(state: TravelState) -> str:
-    return state.get("next", "FINISH")
 
 
 def build_graph():
     graph = StateGraph(TravelState)
 
-    graph.add_node("supervisor", run_supervisor)
+    graph.add_node("prefetch", prefetch_node)
     graph.add_node("destination_agent", wrap_agent(run_destination_agent, "destination_agent"))
-    graph.add_node("itinerary_agent", wrap_agent(run_itinerary_agent, "itinerary_agent"))
-    graph.add_node("budget_agent", wrap_agent(run_budget_agent, "budget_agent"))
-    graph.add_node("hotel_agent", wrap_agent(run_hotel_agent, "hotel_agent"))
     graph.add_node("weather_agent", wrap_agent(run_weather_agent, "weather_agent"))
+    graph.add_node("itinerary_agent", wrap_agent(run_itinerary_agent, "itinerary_agent"))
+    graph.add_node("hotel_agent", wrap_agent(run_hotel_agent, "hotel_agent"))
+    graph.add_node("budget_agent", wrap_agent(run_budget_agent, "budget_agent"))
     graph.add_node("compile", compile_final_plan)
 
-    graph.set_entry_point("supervisor")
+    # Stage 0: fast shared prefetch (dates + geocoding)
+    graph.add_edge(START, "prefetch")
 
-    graph.add_conditional_edges(
-        "supervisor",
-        route_next,
-        {
-            "destination_agent": "destination_agent",
-            "itinerary_agent": "itinerary_agent",
-            "budget_agent": "budget_agent",
-            "hotel_agent": "hotel_agent",
-            "weather_agent": "weather_agent",
-            "compile": "compile",
-            "FINISH": END,
-        }
-    )
+    # Stage 1 (parallel across primary + secondary OpenRouter keys)
+    graph.add_edge("prefetch", "destination_agent")
+    graph.add_edge("prefetch", "weather_agent")
 
-    for agent in ["destination_agent", "itinerary_agent", "budget_agent", "hotel_agent", "weather_agent"]:
-        graph.add_edge(agent, "supervisor")
+    # Stage 2 (parallel once destination overview is ready)
+    graph.add_edge("destination_agent", "itinerary_agent")
+    graph.add_edge("destination_agent", "hotel_agent")
 
-    graph.add_edge("compile", "supervisor")
+    # Stage 3 (budget uses itinerary)
+    graph.add_edge("itinerary_agent", "budget_agent")
+
+    # Stage 4: compile once weather, hotel, and budget have all completed
+    graph.add_edge(["weather_agent", "hotel_agent", "budget_agent"], "compile")
+    graph.add_edge("compile", END)
 
     return graph.compile()

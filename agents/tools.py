@@ -3,13 +3,21 @@
 import json
 import logging
 import re
+import threading
+import time
+from concurrent.futures import ThreadPoolExecutor
 from datetime import date, timedelta
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 
+from langchain_core.messages import ToolMessage
 from langchain_core.tools import tool
 
 logger = logging.getLogger(__name__)
+
+_HTTP_CACHE: dict[str, tuple[float, dict]] = {}
+_CACHE_LOCK = threading.Lock()
+_CACHE_TTL_SECONDS = 600.0
 
 
 def parse_trip_dates(travel_dates: str) -> dict | None:
@@ -49,13 +57,111 @@ def parse_trip_dates(travel_dates: str) -> dict | None:
     }
 
 # ---------------------------------------------------------------------------
-# Shared HTTP helper
+# Shared HTTP helper (with thread-safe TTL cache) & tool loop
 # ---------------------------------------------------------------------------
 
-def _get_json(url: str, timeout: int = 12) -> dict:
+def _get_json(url: str, timeout: int = 8) -> dict:
+    now = time.monotonic()
+    with _CACHE_LOCK:
+        cached = _HTTP_CACHE.get(url)
+        if cached and (now - cached[0]) < _CACHE_TTL_SECONDS:
+            return cached[1]
+
     request = Request(url, headers={"User-Agent": "VoyauraTravelAdvisor/1.0"})
     with urlopen(request, timeout=timeout) as response:
-        return json.loads(response.read().decode("utf-8"))
+        payload = json.loads(response.read().decode("utf-8"))
+
+    with _CACHE_LOCK:
+        if len(_HTTP_CACHE) >= 256:
+            _HTTP_CACHE.clear()
+        _HTTP_CACHE[url] = (now, payload)
+    return payload
+
+
+def _shift_year_safe(d: date, year: int) -> date:
+    try:
+        return d.replace(year=year)
+    except ValueError:
+        return date(year, d.month, 28)
+
+
+def _resolve_open_meteo_window(start: date, end: date) -> tuple[str, date, date, str, str | None]:
+    """Choose the right Open-Meteo endpoint and valid date range."""
+    today = date.today()
+    if end <= today:
+        return "https://archive-api.open-meteo.com/v1/archive", start, end, "Open-Meteo Archive", None
+    if (end - today).days <= 15:
+        return "https://api.open-meteo.com/v1/forecast", start, end, "Open-Meteo Forecast", None
+
+    # Dates beyond 16-day forecast window: query same calendar window in prior year
+    span = (end - start).days
+    target_end_year = today.year if _shift_year_safe(end, today.year) < today else today.year - 1
+    shifted_end = _shift_year_safe(end, target_end_year)
+    shifted_start = shifted_end - timedelta(days=span)
+    note = (
+        f"Requested dates are outside the 16-day live forecast window; "
+        f"showing historical data from {shifted_start.isoformat()} to {shifted_end.isoformat()} as a seasonal baseline."
+    )
+    return "https://archive-api.open-meteo.com/v1/archive", shifted_start, shifted_end, "Open-Meteo Seasonal Archive", note
+
+
+def prefetch_trip_context(destination: str, travel_dates: str) -> dict:
+    """Resolve deterministic trip duration and primary geocoding once per request."""
+    context: dict = {"parsed_dates": parse_trip_dates(travel_dates)}
+    try:
+        data = _get_json(
+            "https://geocoding-api.open-meteo.com/v1/search?"
+            + urlencode({"name": destination, "count": 3, "language": "en", "format": "json"})
+        )
+        results = data.get("results", [])
+        if results:
+            city_query = destination.split(",")[0].strip().casefold()
+            top = next((r for r in results if r.get("name", "").casefold() == city_query), results[0])
+            context["geo"] = {
+                "name": top.get("name"),
+                "country": top.get("country"),
+                "admin1": top.get("admin1"),
+                "latitude": top["latitude"],
+                "longitude": top["longitude"],
+                "timezone": top.get("timezone"),
+            }
+    except Exception as exc:
+        logger.debug("Prefetch geocoding failed for %r: %s", destination, exc)
+    return context
+
+
+def run_tool_loop(llm, tools, messages, max_rounds: int = 4):
+    """Invoke the LLM, execute requested tool calls in parallel, and return the final response."""
+    tools_by_name = {t.name: t for t in tools}
+
+    for _ in range(max_rounds):
+        response = llm.invoke(messages)
+        if not getattr(response, "tool_calls", None):
+            return response
+
+        messages.append(response)
+        calls = response.tool_calls
+
+        def _exec_call(call):
+            tool_fn = tools_by_name.get(call["name"])
+            if tool_fn is None:
+                result = json.dumps({"error": f"Unknown tool: {call['name']}"})
+            else:
+                try:
+                    result = tool_fn.invoke(call["args"])
+                except Exception as exc:
+                    result = json.dumps({"error": f"Tool '{call['name']}' failed: {exc}"})
+            return ToolMessage(content=result, tool_call_id=call["id"])
+
+        if len(calls) > 1:
+            with ThreadPoolExecutor(max_workers=min(len(calls), 4)) as pool:
+                tool_messages = list(pool.map(_exec_call, calls))
+        else:
+            tool_messages = [_exec_call(calls[0])]
+
+        messages.extend(tool_messages)
+
+    return llm.invoke(messages)
 
 
 # ═══════════════════════════════════════════════════════════════════════════
@@ -93,7 +199,7 @@ def geocode_location(city_name: str) -> str:
 
 @tool
 def get_weather_forecast(latitude: float, longitude: float, start_date: str, end_date: str) -> str:
-    """Fetch a daily weather forecast (up to 16 days ahead) from Open-Meteo.
+    """Fetch daily weather data for a trip window (uses Open-Meteo Forecast within 16 days, or Seasonal Archive beyond).
 
     Args:
         latitude: Latitude of the location.
@@ -105,23 +211,34 @@ def get_weather_forecast(latitude: float, longitude: float, start_date: str, end
         JSON with daily temperature highs/lows, precipitation, snowfall,
         wind speed, weather codes, and sunrise/sunset times.
     """
-    params = {
-        "latitude": latitude,
-        "longitude": longitude,
-        "start_date": start_date,
-        "end_date": end_date,
-        "timezone": "auto",
-        "daily": "weather_code,temperature_2m_max,temperature_2m_min,precipitation_sum,snowfall_sum,wind_speed_10m_max,sunrise,sunset",
-    }
-    data = _get_json("https://api.open-meteo.com/v1/forecast?" + urlencode(params))
-    if data.get("error"):
-        return json.dumps({"error": data.get("reason", "Open-Meteo returned an error.")})
-    return json.dumps({
-        "source": "Open-Meteo Forecast",
-        "timezone": data.get("timezone"),
-        "daily_units": data.get("daily_units", {}),
-        "daily": data.get("daily", {}),
-    })
+    try:
+        s = date.fromisoformat(start_date.strip())
+        e = date.fromisoformat(end_date.strip())
+        if e < s:
+            s, e = e, s
+        endpoint, q_start, q_end, source, note = _resolve_open_meteo_window(s, e)
+        params = {
+            "latitude": latitude,
+            "longitude": longitude,
+            "start_date": q_start.isoformat(),
+            "end_date": q_end.isoformat(),
+            "timezone": "auto",
+            "daily": "weather_code,temperature_2m_max,temperature_2m_min,precipitation_sum,snowfall_sum,wind_speed_10m_max,sunrise,sunset",
+        }
+        data = _get_json(endpoint + "?" + urlencode(params))
+        if data.get("error"):
+            return json.dumps({"error": data.get("reason", "Open-Meteo returned an error.")})
+        result = {
+            "source": source,
+            "timezone": data.get("timezone"),
+            "daily_units": data.get("daily_units", {}),
+            "daily": data.get("daily", {}),
+        }
+        if note:
+            result["note"] = note
+        return json.dumps(result)
+    except Exception as exc:
+        return json.dumps({"error": f"Weather lookup failed: {exc}"})
 
 
 @tool
@@ -392,24 +509,7 @@ def get_daylight_hours(latitude: float, longitude: float, target_date: str) -> s
     """
     try:
         parsed = date.fromisoformat(target_date.strip())
-        today = date.today()
-        note = None
-
-        if parsed <= today:
-            endpoint = "https://archive-api.open-meteo.com/v1/archive"
-            query_date = parsed
-        elif (parsed - today).days <= 15:
-            endpoint = "https://api.open-meteo.com/v1/forecast"
-            query_date = parsed
-        else:
-            # Open-Meteo forecast only covers 16 days ahead; use same calendar date from prior year
-            endpoint = "https://archive-api.open-meteo.com/v1/archive"
-            fallback_year = today.year if date(today.year, parsed.month, min(parsed.day, 28 if parsed.month == 2 else parsed.day)) < today else today.year - 1
-            try:
-                query_date = parsed.replace(year=fallback_year)
-            except ValueError:
-                query_date = date(fallback_year, parsed.month, 28)
-            note = f"Seasonal daylight reference from {query_date.isoformat()} (astronomical daylight repeats annually)."
+        endpoint, query_date, _, _, note = _resolve_open_meteo_window(parsed, parsed)
 
         params = {
             "latitude": latitude,

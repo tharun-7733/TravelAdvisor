@@ -6,8 +6,8 @@ def run_supervisor(state: dict) -> dict:
     sequence = ["destination_agent", "itinerary_agent", "budget_agent", "hotel_agent", "weather_agent", "compile"]
     for step in sequence:
         if step not in completed:
-            return {**state, "next": step}
-    return {**state, "next": "FINISH"}
+            return {"next": step}
+    return {"next": "FINISH"}
 
 
 def compile_final_plan(state: dict) -> dict:
@@ -32,4 +32,4 @@ def compile_final_plan(state: dict) -> dict:
         "## Weather & packing\n\n" + (state.get("weather_info", "").strip() or "Weather guidance was not available."),
     ]
     guide = "\n\n".join(sections)
-    return {**state, "final_plan": guide, "completed_agents": state.get("completed_agents", []) + ["compile"]}
+    return {"final_plan": guide, "completed_agents": ["compile"]}

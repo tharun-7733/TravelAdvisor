@@ -12,8 +12,12 @@ logger = logging.getLogger(__name__)
 class RateLimitedLLM:
     """Call the configured provider and surface failures instead of fabricating results."""
 
-    def __init__(self, api_key: str, key_name: str, max_tokens: int, delay_seconds: float = 1.0, configuration_error: str | None = None):
-        self.delay_seconds = delay_seconds
+    def __init__(self, api_key: str, key_name: str, max_tokens: int, delay_seconds: float | None = None, configuration_error: str | None = None):
+        self.delay_seconds = (
+            float(os.getenv("OPENROUTER_MIN_DELAY", "0.1"))
+            if delay_seconds is None
+            else delay_seconds
+        )
         self.key_name = key_name
         self.client = None
         self.configuration_error = None
@@ -42,7 +46,8 @@ class RateLimitedLLM:
 
     def invoke(self, messages, *args, **kwargs):
         self._ensure_client()
-        time.sleep(self.delay_seconds)
+        if self.delay_seconds > 0:
+            time.sleep(self.delay_seconds)
         try:
             return self.client.invoke(messages, *args, **kwargs)
         except Exception as first_error:
@@ -83,7 +88,8 @@ class _ToolBoundLLM:
 
     def invoke(self, messages, *args, **kwargs):
         self._parent._ensure_client()
-        time.sleep(self._parent.delay_seconds)
+        if self._parent.delay_seconds > 0:
+            time.sleep(self._parent.delay_seconds)
         try:
             return self._bound_client.invoke(messages, *args, **kwargs)
         except Exception as first_error:
