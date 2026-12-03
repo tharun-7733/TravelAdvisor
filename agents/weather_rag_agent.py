@@ -13,6 +13,7 @@ from datetime import date, datetime, timezone
 from langchain_core.messages import HumanMessage, SystemMessage
 
 from LLM import llm_for_agent
+from agents.weather_faiss_store import WeatherFAISSStore
 from agents.tools import (
     _fetch_wikipedia_climate,
     _fetch_wikivoyage_guide,
@@ -337,7 +338,48 @@ def run_weather_rag_agent(state: dict) -> dict:
 
     chunks = chunk_weather_documents(docs)
     query = _build_retrieval_query(destination, travel_dates, parsed)
-    top_chunks = retrieve_top_chunks(chunks, query, top_k=6)
+
+    retrieval_mode = "FAISS cosine"
+    total_indexed = len(chunks)
+    try:
+        faiss_store = WeatherFAISSStore()
+        chunk_dicts = [
+            {
+                "provider": ch.provider,
+                "title": ch.title,
+                "url": ch.url,
+                "kind": ch.kind,
+                "text": ch.text,
+            }
+            for ch in chunks
+        ]
+        faiss_hits, total_indexed = faiss_store.upsert_and_search(
+            destination=destination,
+            travel_dates=travel_dates,
+            chunks=chunk_dicts,
+            query=query,
+            top_k=6,
+        )
+        if faiss_hits:
+            top_chunks = [
+                WeatherChunk(
+                    chunk_id=int(hit.get("vector_id", idx)) + 1,
+                    provider=hit["provider"],
+                    title=hit["title"],
+                    url=hit["url"],
+                    text=hit["text"],
+                    kind=hit["kind"],
+                    score=float(hit["score"]),
+                )
+                for idx, hit in enumerate(faiss_hits)
+            ]
+        else:
+            top_chunks = retrieve_top_chunks(chunks, query, top_k=6)
+            retrieval_mode = "TF-IDF fallback"
+    except Exception as exc:
+        logger.warning("FAISS retrieval failed; falling back to TF-IDF: %s", exc)
+        top_chunks = retrieve_top_chunks(chunks, query, top_k=6)
+        retrieval_mode = "TF-IDF fallback"
 
     # Deduplicate sources for citation metadata while indexing retrieved passages
     source_index_map: dict[tuple[str, str], int] = {}
@@ -389,7 +431,13 @@ Synthesize the retrieved weather measurements and climate guidance into `### Con
             "agent": "weather_rag_agent",
             "provider": src.provider,
             "title": src.title,
-            "detail": f"RAG retrieval (score {src.score:.2f}, {len([c for c in top_chunks if (c.provider, c.url) == (src.provider, src.url)])} chunk(s) indexed)",
+            "detail": (
+                f"{retrieval_mode} retrieval (score {src.score:.2f}, "
+                f"{len([c for c in top_chunks if (c.provider, c.url) == (src.provider, src.url)])} of "
+                f"{total_indexed} FAISS vector(s))"
+                if retrieval_mode == "FAISS cosine"
+                else f"RAG retrieval (score {src.score:.2f}, {len([c for c in top_chunks if (c.provider, c.url) == (src.provider, src.url)])} chunk(s) indexed)"
+            ),
             "url": src.url,
             "retrieved_at": retrieved_at,
         }

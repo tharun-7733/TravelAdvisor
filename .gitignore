@@ -9,5 +9,6 @@ venv/
 *.log
 wanderful-ui/dist/
 wanderful-ui/node_modules/
+vector_store/
 *.html
 !wanderful-ui/index.html

@@ -34,7 +34,7 @@ flowchart TD
 | Agent | Key Slot (`max_tokens`) | Bound Tools / Pipeline | Scope |
 | :--- | :--- | :--- | :--- |
 | **Destination Expert** | `OPENROUTER_API_KEY` (`2000`) | `search_wikivoyage_guide`, `search_wikipedia_info`, `search_country_info`, `search_nearby_places`, `geocode_location` | Overview, transit, entry/visa checks, and local context. |
-| **Weather RAG Advisor** | `OPENROUTER_API_KEY_2` (`1500`) | Multi-source RAG (Open-Meteo + Wikivoyage `#Climate` + Wikipedia `#Climate`, TF-IDF chunk retrieval) | Cited forecast or prior-year seasonal baseline and packing checklist. |
+| **Weather RAG Advisor** | `OPENROUTER_API_KEY_2` (`1500`) | Multi-source RAG (Open-Meteo + Wikivoyage `#Climate` + Wikipedia `#Climate`, OpenRouter embeddings + persistent FAISS `IndexFlatIP`) | Cited forecast or prior-year seasonal baseline and packing checklist. |
 | **Itinerary Planner** | `OPENROUTER_API_KEY_2` (`6000`) | `search_wikivoyage_guide`, `search_wikipedia_info`, `calculate_trip_days`, `get_daylight_hours`, `geocode_location` | Exact inclusive day-by-day schedule paced by daylight hours. |
 | **Hotel Scout** | `OPENROUTER_API_KEY` (`1800`) | `search_wikivoyage_guide`, `search_hotels_in_area`, `get_local_currency`, `geocode_location` | Three area-grounded stays matched to budget tier and local currency. |
 | **Budget Analyst** | `OPENROUTER_API_KEY` (`1800`) | `convert_currency`, `get_local_currency`, `search_wikivoyage_guide`, `geocode_location` | Live FX-aware cost breakdown across trip categories and nights. |
@@ -45,7 +45,7 @@ flowchart TD
 ## Key Capabilities
 
 - **Parallel Graph & Tool Execution**: Independent agents execute concurrently across two OpenRouter keys; multi-tool turns run in parallel via `ThreadPoolExecutor` inside `run_tool_loop`.
-- **Weather RAG Pipeline**: Ingests daily Open-Meteo Forecast/Archive data alongside Wikivoyage and Wikipedia climate sections, chunks and ranks passages via TF-IDF cosine similarity, and generates inline-cited weather and packing guidance.
+- **Weather RAG Pipeline**: Ingests daily Open-Meteo Forecast/Archive data alongside Wikivoyage and Wikipedia climate sections, embeds chunks with OpenRouter (`openai/text-embedding-3-small`), persists vectors in a local FAISS `IndexFlatIP` store (`vector_store/weather_faiss/`), and generates inline-cited weather and packing guidance.
 - **Trusted Sources & Fallbacks**: Grounds recommendations in Wikivoyage, Wikipedia, OpenStreetMap Nominatim, Open-Meteo (with `wttr.in` fallback), ApiCountries (with CountriesNow fallback), and ExchangeRate-API (`open.er-api.com`), exposing clickable citations in the UI.
 - **Deterministic Date Math**: Inclusive day and night counts are calculated in UTC across both backend (`parse_trip_dates`) and frontend (`guideParser.ts`) to prevent off-by-one discrepancies.
 - **Structured Result Experience**: Interactive Day Explorer and Full Table itinerary views, category budget cards, accommodation cards, session packing checklist, source citations, Markdown export, and print/PDF support.
@@ -64,6 +64,7 @@ Travel_advisor/
 │   ├── itinerary_agent.py
 │   ├── budget_agent.py
 │   ├── hotel_agent.py
+│   ├── weather_faiss_store.py    # Persistent FAISS IndexFlatIP + metadata store
 │   └── weather_rag_agent.py      # End-to-end Weather RAG pipeline
 ├── wanderful-ui/
 │   ├── src/
