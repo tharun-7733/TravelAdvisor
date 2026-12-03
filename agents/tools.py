@@ -506,6 +506,15 @@ def prefetch_trip_context(destination: str, travel_dates: str) -> dict:
                 "url": sec_urls.get("sleep") or wv["url"],
                 "retrieved_at": retrieved_at,
             })
+            citations.append({
+                "section": "budget",
+                "agent": "prefetch",
+                "provider": "Wikivoyage",
+                "title": f"{wv['title']} Travel Guide — Local Lodging & Dining Price Benchmarks",
+                "detail": "Community-verified accommodation and meal cost tiers",
+                "url": sec_urls.get("sleep") or wv["url"],
+                "retrieved_at": retrieved_at,
+            })
 
     if wp:
         context["wikipedia"] = wp

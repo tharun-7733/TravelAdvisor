@@ -1,6 +1,7 @@
 {
   "venvPath": ".",
   "venv": "myenv",
+  "pythonVersion": "3.12",
   "exclude": [
     "myenv",
     "wanderful-ui",

@@ -1,4 +1,5 @@
-from typing import Annotated, NotRequired, TypedDict
+from typing import Annotated, Any, cast
+from typing_extensions import NotRequired, TypedDict
 from langgraph.graph import StateGraph, START, END
 
 from agents.supervisor import compile_final_plan
@@ -20,11 +21,15 @@ def _merge_completed(existing: list[str] | None, new_items: list[str] | None) ->
 
 def _merge_citations(existing: list[dict] | None, new_items: list[dict] | None) -> list[dict]:
     merged = list(existing or [])
-    seen = {(c.get("provider"), c.get("title"), c.get("url")) for c in merged}
+    seen_exact = {(c.get("provider"), c.get("title"), c.get("url")) for c in merged}
+    seen_section_url = {(c.get("section"), c.get("provider"), c.get("url")) for c in merged if c.get("url")}
     for item in new_items or []:
-        key = (item.get("provider"), item.get("title"), item.get("url"))
-        if key not in seen:
-            seen.add(key)
+        key_exact = (item.get("provider"), item.get("title"), item.get("url"))
+        key_sec_url = (item.get("section"), item.get("provider"), item.get("url"))
+        if key_exact not in seen_exact and (not item.get("url") or key_sec_url not in seen_section_url):
+            seen_exact.add(key_exact)
+            if item.get("url"):
+                seen_section_url.add(key_sec_url)
             merged.append(item)
     return merged
 
@@ -59,7 +64,7 @@ def wrap_agent(agent_fn, agent_name: str):
 
 
 def build_graph():
-    graph = StateGraph(TravelState)
+    graph = StateGraph(cast(Any, TravelState))
 
     graph.add_node("prefetch", prefetch_node)
     graph.add_node("destination_agent", wrap_agent(run_destination_agent, "destination_agent"))

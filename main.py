@@ -1,5 +1,6 @@
 import sys
-from graph import build_graph
+from typing import cast
+from graph import TravelState, build_graph
 
 
 DIVIDER = "\n" + "─" * 70 + "\n"
@@ -36,7 +37,7 @@ def main():
     print("Your travel team is getting to work...")
     print("This usually takes 1-2 minutes — good things take time.\n")
 
-    initial_state = {
+    initial_state: TravelState = {
         "destination": destination,
         "travelers": travelers,
         "travel_dates": travel_dates,
@@ -63,7 +64,7 @@ def main():
         "compile": "Compiling your complete travel guide...",
     }
 
-    state = initial_state
+    state: TravelState = initial_state
     completed_set = set()
 
     for event in graph.stream(initial_state, stream_mode="values"):
@@ -74,9 +75,10 @@ def main():
             completed_set.add(agent)
 
         if event.get("final_plan"):
-            state = event
+            state = cast(TravelState, event)
 
-    print_section("🗺️  YOUR COMPLETE TRAVEL GUIDE", state["final_plan"])
+    final_plan = str(state.get("final_plan", ""))
+    print_section("🗺️  YOUR COMPLETE TRAVEL GUIDE", final_plan)
 
     save = ask("\n\nWould you like to save this travel guide to a file? (yes/no) [yes]: ", default="yes")
     if save.lower() in ("yes", "y", ""):
@@ -85,7 +87,7 @@ def main():
             f.write(f"Travel Guide: {destination}\n")
             f.write(f"Travelers: {travelers} | Dates: {travel_dates} | Budget: {budget}\n")
             f.write("=" * 70 + "\n\n")
-            f.write(state["final_plan"])
+            f.write(final_plan)
         print(f"\nSaved to: {filename}")
 
     print("\nSafe travels! Your adventure awaits.\n")
