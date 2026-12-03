@@ -7,7 +7,8 @@ import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime, timedelta, timezone
-from urllib.parse import quote, urlencode
+from urllib.error import HTTPError
+from urllib.parse import quote, urlencode, urlparse
 from urllib.request import Request, urlopen
 
 from langchain_core.messages import ToolMessage
@@ -16,8 +17,10 @@ from langchain_core.tools import tool
 logger = logging.getLogger(__name__)
 
 _HTTP_CACHE: dict[str, tuple[float, dict]] = {}
+_RATE_LIMIT_COOLDOWN: dict[str, float] = {}
 _CACHE_LOCK = threading.Lock()
 _CACHE_TTL_SECONDS = 600.0
+_RATE_LIMIT_COOLDOWN_SECONDS = 120.0
 
 
 def parse_trip_dates(travel_dates: str) -> dict | None:
@@ -62,19 +65,52 @@ def parse_trip_dates(travel_dates: str) -> dict | None:
 
 def _get_json(url: str, timeout: int = 8) -> dict:
     now = time.monotonic()
+    host = urlparse(url).netloc.lower()
     with _CACHE_LOCK:
         cached = _HTTP_CACHE.get(url)
         if cached and (now - cached[0]) < _CACHE_TTL_SECONDS:
             return cached[1]
+        cooldown_until = _RATE_LIMIT_COOLDOWN.get(host, 0.0)
+        if cooldown_until > now:
+            raise RuntimeError(f"Rate-limit cooldown active for {host} (HTTP 429)")
 
-    request = Request(url, headers={"User-Agent": "VoyauraTravelAdvisor/1.0"})
-    with urlopen(request, timeout=timeout) as response:
-        payload = json.loads(response.read().decode("utf-8"))
+    last_exc: Exception | None = None
+    payload = None
+    for attempt in range(2):
+        request = Request(url, headers={"User-Agent": "VoyauraTravelAdvisor/1.0"})
+        try:
+            with urlopen(request, timeout=timeout) as response:
+                payload = json.loads(response.read().decode("utf-8"))
+            break
+        except HTTPError as exc:
+            last_exc = exc
+            if exc.code == 429:
+                retry_after = exc.headers.get("Retry-After") if exc.headers else None
+                delay = 0.8
+                if retry_after and retry_after.strip().isdigit():
+                    delay = float(retry_after.strip())
+                # If the upstream asks us to wait longer than 2s or still 429s after one retry,
+                # engage a temporary host cooldown so callers fail over immediately.
+                if attempt == 0 and delay <= 2.0:
+                    time.sleep(delay)
+                    continue
+                with _CACHE_LOCK:
+                    _RATE_LIMIT_COOLDOWN[host] = time.monotonic() + _RATE_LIMIT_COOLDOWN_SECONDS
+                raise
+            if exc.code in (500, 502, 503, 504) and attempt == 0:
+                time.sleep(0.6)
+                continue
+            raise
+
+    if payload is None:
+        if last_exc is not None:
+            raise last_exc
+        raise RuntimeError(f"Empty response from {url}")
 
     with _CACHE_LOCK:
         if len(_HTTP_CACHE) >= 256:
             _HTTP_CACHE.clear()
-        _HTTP_CACHE[url] = (now, payload)
+        _HTTP_CACHE[url] = (time.monotonic(), payload)
     return payload
 
 
@@ -150,9 +186,11 @@ def _geocode_place(query: str) -> dict | None:
             logger.debug("Open-Meteo geocoding failed for %r: %s", name, exc)
             return []
 
+    used_cleaned = True
     results = _om_search(cleaned)
     if not results and city_part != cleaned:
         results = _om_search(city_part)
+        used_cleaned = False
 
     if results:
         def _score(item: dict) -> tuple[int, int, float]:
@@ -165,7 +203,7 @@ def _geocode_place(query: str) -> dict | None:
             return (country_match, name_match, float(item.get("population") or 0))
 
         top = max(results, key=_score)
-        search_q = cleaned if results == _om_search(cleaned) else city_part
+        search_q = cleaned if used_cleaned else city_part
         return {
             "name": top.get("name"),
             "country": top.get("country"),
@@ -520,6 +558,34 @@ def fetch_weather_data_structured(latitude: float, longitude: float, start_date:
         if fallback:
             return fallback
         raise RuntimeError(f"Weather lookup failed: {om_exc}") from om_exc
+
+
+def fetch_climate_fallback(destination: str, trip_context: dict | None = None) -> dict | None:
+    """Return seasonal climate guidance from prefetched Wikivoyage or Wikipedia when live weather fails."""
+    ctx = trip_context or {}
+    wv = ctx.get("wikivoyage")
+    if not wv:
+        wv = _fetch_wikivoyage_guide(destination)
+
+    if wv:
+        wv_climate = (wv.get("sections") or {}).get("climate")
+        if wv_climate:
+            return {
+                "provider": "Wikivoyage",
+                "title": f"{wv.get('title', destination)} — Climate & Best Time to Visit",
+                "url": (wv.get("section_urls") or {}).get("climate") or wv.get("url") or "https://en.wikivoyage.org/",
+                "content": wv_climate,
+            }
+
+    wp_climate = _fetch_wikipedia_climate(destination)
+    if wp_climate:
+        return {
+            "provider": "Wikipedia",
+            "title": wp_climate.get("title") or f"{destination} — Climate",
+            "url": wp_climate.get("url") or "https://en.wikipedia.org/",
+            "content": wp_climate.get("content", ""),
+        }
+    return None
 
 
 def _fetch_wikipedia_summary(topic: str) -> dict | None:
@@ -916,35 +982,9 @@ def get_historical_weather(latitude: float, longitude: float, start_date: str, e
         wind speed, weather codes, and sunrise/sunset times.
     """
     try:
-        s = date.fromisoformat(start_date.strip())
-        e = date.fromisoformat(end_date.strip())
-        if e < s:
-            s, e = e, s
-        endpoint, q_start, q_end, source, note = _resolve_open_meteo_window(s, e)
-        params = {
-            "latitude": latitude,
-            "longitude": longitude,
-            "start_date": q_start.isoformat(),
-            "end_date": q_end.isoformat(),
-            "timezone": "auto",
-            "daily": "weather_code,temperature_2m_max,temperature_2m_min,precipitation_sum,snowfall_sum,wind_speed_10m_max,sunrise,sunset",
-        }
-        url = endpoint + "?" + urlencode(params)
-        data = _get_json(url)
-        if data.get("error"):
-            return json.dumps({"error": data.get("reason", "Open-Meteo returned an error.")})
-        result = {
-            "source": source,
-            "source_url": url,
-            "timezone": data.get("timezone"),
-            "daily_units": data.get("daily_units", {}),
-            "daily": data.get("daily", {}),
-        }
-        if note:
-            result["note"] = note
-        return json.dumps(result)
+        return json.dumps(fetch_weather_data_structured(latitude, longitude, start_date, end_date))
     except Exception as exc:
-        return json.dumps({"error": f"Historical weather lookup failed: {exc}"})
+        return json.dumps({"error": str(exc)})
 
 
 # ═══════════════════════════════════════════════════════════════════════════
