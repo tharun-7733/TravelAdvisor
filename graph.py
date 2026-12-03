@@ -18,6 +18,17 @@ def _merge_completed(existing: list[str] | None, new_items: list[str] | None) ->
     return merged
 
 
+def _merge_citations(existing: list[dict] | None, new_items: list[dict] | None) -> list[dict]:
+    merged = list(existing or [])
+    seen = {(c.get("provider"), c.get("title"), c.get("url")) for c in merged}
+    for item in new_items or []:
+        key = (item.get("provider"), item.get("title"), item.get("url"))
+        if key not in seen:
+            seen.add(key)
+            merged.append(item)
+    return merged
+
+
 class TravelState(TypedDict):
     destination: str
     travelers: int
@@ -32,11 +43,12 @@ class TravelState(TypedDict):
     final_plan: str
     next: str
     completed_agents: Annotated[list[str], _merge_completed]
+    citations: Annotated[list[dict], _merge_citations]
 
 
 def prefetch_node(state: TravelState) -> dict:
     ctx = prefetch_trip_context(state["destination"], state["travel_dates"])
-    return {"trip_context": ctx}
+    return {"trip_context": ctx, "citations": ctx.get("citations", [])}
 
 
 def wrap_agent(agent_fn, agent_name: str):

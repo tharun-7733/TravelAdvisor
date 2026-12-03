@@ -36,5 +36,12 @@ Use the headings `### Conditions` and `### Packing notes`, with concise bullets.
     human = HumanMessage(content=f"""Get weather information for {destination} during {travel_dates}.{coord_hint}{date_hint}
 Fetch the weather data and summarize the conditions and practical packing advice.""")
 
-    response = run_tool_loop(llm, tools, [system, human])
-    return {"weather_info": response.content}
+    citations: list[dict] = []
+    response = run_tool_loop(
+        llm,
+        tools,
+        [system, human],
+        agent_name="weather_agent",
+        citations_out=citations,
+    )
+    return {"weather_info": response.content, "citations": citations}

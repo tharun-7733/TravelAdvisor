@@ -57,6 +57,17 @@ export interface ParsedWeather {
   isHistorical: boolean
 }
 
+export interface CitationItem {
+  index?: number
+  section: string
+  agent?: string
+  provider: string
+  title: string
+  detail?: string
+  url?: string
+  retrieved_at?: string
+}
+
 const MONTH_NAMES = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
 const WEEKDAY_NAMES = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']
 
@@ -386,4 +397,46 @@ export function parseWeatherAndPacking(markdown: string): ParsedWeather {
     packingItems,
     isHistorical,
   }
+}
+
+export function normalizeCitations(
+  rawCitations?: CitationItem[] | null,
+  fallbackFinalPlan?: string,
+): CitationItem[] {
+  if (Array.isArray(rawCitations) && rawCitations.length > 0) {
+    return rawCitations.map((item, idx) => ({
+      ...item,
+      index: item.index ?? idx + 1,
+    }))
+  }
+
+  if (!fallbackFinalPlan) return []
+  const sectionText = extractMarkdownSection(fallbackFinalPlan, /sources\s*&?\s*citations?/i)
+  if (!sectionText) return []
+
+  const items: CitationItem[] = []
+  for (const line of sectionText.split('\n')) {
+    const trimmed = line.trim()
+    if (!trimmed.startsWith('-')) continue
+    const idxMatch = /\[(\d+)\]/.exec(trimmed)
+    const providerMatch = /\*\*([^*]+)\*\*/.exec(trimmed)
+    const urlMatch = /\[Source\]\((https?:\/\/[^)]+)\)/.exec(trimmed)
+    const detailMatch = /\(([^)]+)\)(?:\s*·\s*\[Source\])?/.exec(trimmed)
+    const titlePart = trimmed
+      .replace(/^-\s*(\[\d+\]\s*)?/, '')
+      .replace(/\*\*[^*]+\*\*\s*—?\s*/, '')
+      .replace(/\s*·\s*\[Source\]\([^)]+\)\s*$/, '')
+      .replace(/\s*\([^)]+\)\s*$/, '')
+      .trim()
+
+    items.push({
+      index: idxMatch ? Number(idxMatch[1]) : items.length + 1,
+      section: 'overview',
+      provider: providerMatch?.[1]?.trim() || 'External Source',
+      title: titlePart || 'Retrieved data',
+      detail: detailMatch?.[1]?.trim(),
+      url: urlMatch?.[1],
+    })
+  }
+  return items
 }

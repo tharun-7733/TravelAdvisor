@@ -48,5 +48,12 @@ CRITICAL RULES:
 Context: {destination_info}
 Check daylight hours with your tool, then output a single Markdown table with one row per day, including a meal suggestion or local tip where space allows.""")
 
-    response = run_tool_loop(llm, tools, [system, human])
-    return {"itinerary": response.content}
+    citations: list[dict] = []
+    response = run_tool_loop(
+        llm,
+        tools,
+        [system, human],
+        agent_name="itinerary_agent",
+        citations_out=citations,
+    )
+    return {"itinerary": response.content, "citations": citations}

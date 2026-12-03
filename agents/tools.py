@@ -6,7 +6,7 @@ import re
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta, timezone
 from urllib.parse import quote, urlencode
 from urllib.request import Request, urlopen
 
@@ -165,6 +165,7 @@ def _geocode_place(query: str) -> dict | None:
             return (country_match, name_match, float(item.get("population") or 0))
 
         top = max(results, key=_score)
+        search_q = cleaned if results == _om_search(cleaned) else city_part
         return {
             "name": top.get("name"),
             "country": top.get("country"),
@@ -174,14 +175,17 @@ def _geocode_place(query: str) -> dict | None:
             "longitude": top["longitude"],
             "timezone": top.get("timezone"),
             "source": "Open-Meteo Geocoding",
+            "source_url": "https://geocoding-api.open-meteo.com/v1/search?"
+            + urlencode({"name": search_q, "count": 5, "language": "en", "format": "json"}),
         }
 
     # Fallback: OpenStreetMap Nominatim (handles "London, UK", "New York, USA", "Kyoto Japan", sub-regions)
     try:
-        nom_results = _get_json(
+        nom_url = (
             "https://nominatim.openstreetmap.org/search?"
             + urlencode({"q": cleaned, "format": "jsonv2", "addressdetails": 1, "limit": 1, "accept-language": "en"})
         )
+        nom_results = _get_json(nom_url)
         if isinstance(nom_results, list) and nom_results:
             top = nom_results[0]
             addr = top.get("address") or {}
@@ -193,15 +197,18 @@ def _geocode_place(query: str) -> dict | None:
                 or top.get("name")
                 or city_part
             )
+            lat = float(top["lat"])
+            lon = float(top["lon"])
             return {
                 "name": name,
                 "country": addr.get("country"),
                 "country_code": (addr.get("country_code") or "").upper() or None,
                 "admin1": addr.get("state") or addr.get("region"),
-                "latitude": float(top["lat"]),
-                "longitude": float(top["lon"]),
+                "latitude": lat,
+                "longitude": lon,
                 "timezone": None,
                 "source": "OpenStreetMap Nominatim",
+                "source_url": f"https://www.openstreetmap.org/?mlat={lat}&mlon={lon}#map=12/{lat}/{lon}",
             }
     except Exception as exc:
         logger.debug("Nominatim geocoding fallback failed for %r: %s", cleaned, exc)
@@ -221,19 +228,22 @@ def _lookup_country(country_query: str) -> dict | None:
 
     try:
         if iso:
-            data = _get_json(f"https://www.apicountries.com/alpha/{quote(iso)}")
+            url = f"https://www.apicountries.com/alpha/{quote(iso)}"
+            data = _get_json(url)
             if isinstance(data, dict) and data.get("name"):
-                return data
+                return {**data, "_source_url": url}
         else:
-            data = _get_json(f"https://www.apicountries.com/name/{quote(cleaned)}")
+            url = f"https://www.apicountries.com/name/{quote(cleaned)}"
+            data = _get_json(url)
             if isinstance(data, list) and data:
                 q_lower = cleaned.casefold()
                 exact = [c for c in data if (c.get("name") or "").casefold() == q_lower]
                 if exact:
-                    return exact[0]
+                    return {**exact[0], "_source_url": url}
                 prefix = [c for c in data if (c.get("name") or "").casefold().startswith(q_lower)]
                 candidates = prefix or data
-                return max(candidates, key=lambda c: int(c.get("population") or 0))
+                best = max(candidates, key=lambda c: int(c.get("population") or 0))
+                return {**best, "_source_url": url}
     except Exception as exc:
         logger.debug("apicountries lookup failed for %r: %s", cleaned, exc)
 
@@ -243,7 +253,8 @@ def _lookup_country(country_query: str) -> dict | None:
 def _wttr_fallback(latitude: float, longitude: float, start_date: date, end_date: date) -> dict | None:
     """Fallback near-term forecast via wttr.in when Open-Meteo is unreachable."""
     try:
-        raw = _get_json(f"https://wttr.in/{latitude},{longitude}?format=j1", timeout=8)
+        url = f"https://wttr.in/{latitude},{longitude}?format=j1"
+        raw = _get_json(url, timeout=8)
         days = raw.get("weather") or []
         if not days:
             return None
@@ -257,6 +268,7 @@ def _wttr_fallback(latitude: float, longitude: float, start_date: date, end_date
         }
         return {
             "source": "wttr.in Fallback Forecast",
+            "source_url": url,
             "timezone": None,
             "daily_units": {"temperature_2m_max": "°C", "temperature_2m_min": "°C"},
             "daily": daily,
@@ -267,12 +279,30 @@ def _wttr_fallback(latitude: float, longitude: float, start_date: date, end_date
         return None
 
 
+def _now_utc_iso() -> str:
+    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
 def prefetch_trip_context(destination: str, travel_dates: str) -> dict:
-    """Resolve deterministic trip duration, geocoding, country currency, and USD FX rate once per request."""
-    context: dict = {"parsed_dates": parse_trip_dates(travel_dates)}
+    """Resolve deterministic trip duration, geocoding, country currency, USD FX rate, and citations once per request."""
+    parsed_dates = parse_trip_dates(travel_dates)
+    citations: list[dict] = []
+    context: dict = {"parsed_dates": parsed_dates, "citations": citations}
+    retrieved_at = _now_utc_iso()
+
     geo = _geocode_place(destination)
     if geo:
         context["geo"] = geo
+        citations.append({
+            "section": "overview",
+            "agent": "prefetch",
+            "provider": geo.get("source", "Open-Meteo Geocoding"),
+            "title": f"Coordinates & timezone for {geo.get('name') or destination}",
+            "detail": f"{geo.get('name')}, {geo.get('country')} ({geo.get('latitude')}, {geo.get('longitude')})"
+            + (f" · {geo.get('timezone')}" if geo.get("timezone") else ""),
+            "url": geo.get("source_url", "https://open-meteo.com/en/docs/geocoding-api"),
+            "retrieved_at": retrieved_at,
+        })
         country_query = geo.get("country_code") or geo.get("country")
         if country_query:
             country = _lookup_country(country_query)
@@ -291,20 +321,165 @@ def prefetch_trip_context(destination: str, travel_dates: str) -> dict:
                     "currencies": currencies,
                     "timezones": country.get("timezones", []),
                 }
+                curr_label = ", ".join(f"{c['code']} ({c['name']})" for c in currencies)
+                citations.append({
+                    "section": "overview",
+                    "agent": "prefetch",
+                    "provider": "ApiCountries",
+                    "title": f"Country facts & local currency for {country.get('name')}",
+                    "detail": f"Capital: {country.get('capital') or 'N/A'}"
+                    + (f" · Currency: {curr_label}" if curr_label else ""),
+                    "url": country.get("_source_url", "https://www.apicountries.com/"),
+                    "retrieved_at": retrieved_at,
+                })
                 local_code = currencies[0]["code"] if currencies else None
                 if local_code and local_code != "USD":
                     try:
-                        fx = _get_json("https://open.er-api.com/v6/latest/USD")
+                        fx_url = "https://open.er-api.com/v6/latest/USD"
+                        fx = _get_json(fx_url)
                         rate = (fx.get("rates") or {}).get(local_code)
                         if rate is not None:
                             context["fx_usd"] = {"to": local_code, "rate": rate}
+                            citations.append({
+                                "section": "budget",
+                                "agent": "prefetch",
+                                "provider": "ExchangeRate-API",
+                                "title": f"Live USD → {local_code} exchange rate",
+                                "detail": f"1 USD = {rate} {local_code}",
+                                "url": fx_url,
+                                "retrieved_at": retrieved_at,
+                            })
                     except Exception as exc:
                         logger.debug("Prefetch FX failed for %s: %s", local_code, exc)
     return context
 
 
-def run_tool_loop(llm, tools, messages, max_rounds: int = 4):
-    """Invoke the LLM, execute requested tool calls in parallel, and return the final response."""
+_AGENT_TO_SECTION = {
+    "destination_agent": "overview",
+    "itinerary_agent": "itinerary",
+    "budget_agent": "budget",
+    "hotel_agent": "stay",
+    "weather_agent": "weather",
+}
+
+
+def _build_tool_citation(agent_name: str | None, tool_name: str, args: dict, raw_result: str) -> dict | None:
+    """Create a structured citation record from a successful tool invocation."""
+    try:
+        payload = json.loads(raw_result)
+    except Exception:
+        return None
+    if not isinstance(payload, dict) or payload.get("error"):
+        return None
+
+    section = _AGENT_TO_SECTION.get(agent_name or "", "overview")
+    retrieved_at = _now_utc_iso()
+
+    if tool_name in ("get_weather_forecast", "get_historical_weather"):
+        daily = payload.get("daily") or {}
+        dates = daily.get("time") or []
+        span = f"{dates[0]} to {dates[-1]}" if dates else f"{args.get('start_date')} to {args.get('end_date')}"
+        return {
+            "section": section,
+            "agent": agent_name or "weather_agent",
+            "provider": payload.get("source", "Open-Meteo"),
+            "title": f"Daily weather measurements ({span})",
+            "detail": f"Timezone: {payload.get('timezone') or 'local'} · {len(dates)} day(s) of temperature, precipitation & wind",
+            "url": payload.get("source_url", "https://open-meteo.com/"),
+            "retrieved_at": retrieved_at,
+        }
+
+    if tool_name == "get_daylight_hours":
+        return {
+            "section": section,
+            "agent": agent_name or "itinerary_agent",
+            "provider": payload.get("source", "Open-Meteo Astronomy"),
+            "title": f"Sunrise & sunset times for {payload.get('date') or args.get('target_date')}",
+            "detail": f"Sunrise {payload.get('sunrise')} · Sunset {payload.get('sunset')}",
+            "url": payload.get("source_url", "https://open-meteo.com/"),
+            "retrieved_at": retrieved_at,
+        }
+
+    if tool_name == "convert_currency":
+        return {
+            "section": section,
+            "agent": agent_name or "budget_agent",
+            "provider": payload.get("source", "ExchangeRate-API"),
+            "title": f"Currency conversion ({payload.get('from')} → {payload.get('to')})",
+            "detail": f"1 {payload.get('from')} = {payload.get('rate')} {payload.get('to')}",
+            "url": payload.get("source_url", "https://open.er-api.com/v6/latest/USD"),
+            "retrieved_at": retrieved_at,
+        }
+
+    if tool_name == "get_local_currency":
+        currencies = payload.get("currencies") or []
+        codes = ", ".join(c.get("code", "") for c in currencies if c.get("code"))
+        return {
+            "section": section,
+            "agent": agent_name or "budget_agent",
+            "provider": payload.get("source", "ApiCountries"),
+            "title": f"Local currency for {payload.get('country') or args.get('country_name')}",
+            "detail": f"Currency: {codes or 'verified'}",
+            "url": payload.get("source_url", "https://www.apicountries.com/"),
+            "retrieved_at": retrieved_at,
+        }
+
+    if tool_name == "search_country_info":
+        return {
+            "section": section,
+            "agent": agent_name or "destination_agent",
+            "provider": payload.get("source", "ApiCountries"),
+            "title": f"Country metadata for {payload.get('name') or args.get('country_name')}",
+            "detail": f"Capital: {payload.get('capital') or 'N/A'} · Languages: {', '.join(payload.get('languages') or [])}",
+            "url": payload.get("source_url", "https://www.apicountries.com/"),
+            "retrieved_at": retrieved_at,
+        }
+
+    if tool_name == "search_nearby_places":
+        return {
+            "section": section,
+            "agent": agent_name or "destination_agent",
+            "provider": payload.get("source", "OpenStreetMap Nominatim"),
+            "title": "Local area & neighborhood context",
+            "detail": str(payload.get("location") or "")[:140],
+            "url": payload.get("source_url", "https://www.openstreetmap.org/"),
+            "retrieved_at": retrieved_at,
+        }
+
+    if tool_name == "search_hotels_in_area":
+        return {
+            "section": section,
+            "agent": agent_name or "hotel_agent",
+            "provider": payload.get("source", "OpenStreetMap Nominatim & Open-Meteo"),
+            "title": f"District & coordinate lookup for {payload.get('city') or args.get('city')}",
+            "detail": str(payload.get("area_info") or "")[:140],
+            "url": payload.get("source_url", "https://www.openstreetmap.org/"),
+            "retrieved_at": retrieved_at,
+        }
+
+    if tool_name == "geocode_location":
+        return {
+            "section": section,
+            "agent": agent_name or "overview",
+            "provider": payload.get("source", "Open-Meteo Geocoding"),
+            "title": f"Geocoding for {payload.get('name') or args.get('city_name')}",
+            "detail": f"{payload.get('country')} ({payload.get('latitude')}, {payload.get('longitude')})",
+            "url": payload.get("source_url", "https://open-meteo.com/"),
+            "retrieved_at": retrieved_at,
+        }
+
+    return None
+
+
+def run_tool_loop(
+    llm,
+    tools,
+    messages,
+    max_rounds: int = 4,
+    agent_name: str | None = None,
+    citations_out: list[dict] | None = None,
+):
+    """Invoke the LLM, execute requested tool calls in parallel, collect citations, and return the final response."""
     tools_by_name = {t.name: t for t in tools}
 
     for _ in range(max_rounds):
@@ -324,15 +499,19 @@ def run_tool_loop(llm, tools, messages, max_rounds: int = 4):
                     result = tool_fn.invoke(call["args"])
                 except Exception as exc:
                     result = json.dumps({"error": f"Tool '{call['name']}' failed: {exc}"})
-            return ToolMessage(content=result, tool_call_id=call["id"])
+            citation = _build_tool_citation(agent_name, call["name"], call.get("args") or {}, result)
+            return ToolMessage(content=result, tool_call_id=call["id"]), citation
 
         if len(calls) > 1:
             with ThreadPoolExecutor(max_workers=min(len(calls), 4)) as pool:
-                tool_messages = list(pool.map(_exec_call, calls))
+                outcomes = list(pool.map(_exec_call, calls))
         else:
-            tool_messages = [_exec_call(calls[0])]
+            outcomes = [_exec_call(calls[0])]
 
-        messages.extend(tool_messages)
+        for msg, citation in outcomes:
+            messages.append(msg)
+            if citations_out is not None and citation is not None:
+                citations_out.append(citation)
 
     return llm.invoke(messages)
 
@@ -387,11 +566,13 @@ def get_weather_forecast(latitude: float, longitude: float, start_date: str, end
             "daily": "weather_code,temperature_2m_max,temperature_2m_min,precipitation_sum,snowfall_sum,wind_speed_10m_max,sunrise,sunset",
         }
         try:
-            data = _get_json(endpoint + "?" + urlencode(params))
+            url = endpoint + "?" + urlencode(params)
+            data = _get_json(url)
             if data.get("error"):
                 raise RuntimeError(data.get("reason", "Open-Meteo returned an error."))
             result = {
                 "source": source,
+                "source_url": url,
                 "timezone": data.get("timezone"),
                 "daily_units": data.get("daily_units", {}),
                 "daily": data.get("daily", {}),
@@ -436,11 +617,13 @@ def get_historical_weather(latitude: float, longitude: float, start_date: str, e
             "timezone": "auto",
             "daily": "weather_code,temperature_2m_max,temperature_2m_min,precipitation_sum,snowfall_sum,wind_speed_10m_max,sunrise,sunset",
         }
-        data = _get_json(endpoint + "?" + urlencode(params))
+        url = endpoint + "?" + urlencode(params)
+        data = _get_json(url)
         if data.get("error"):
             return json.dumps({"error": data.get("reason", "Open-Meteo returned an error.")})
         result = {
             "source": source,
+            "source_url": url,
             "timezone": data.get("timezone"),
             "daily_units": data.get("daily_units", {}),
             "daily": data.get("daily", {}),
@@ -469,12 +652,15 @@ def convert_currency(amount: float, from_currency: str, to_currency: str) -> str
         JSON with the converted amount, exchange rate, and currency codes.
     """
     try:
-        data = _get_json(f"https://open.er-api.com/v6/latest/{from_currency.upper()}")
+        fx_url = f"https://open.er-api.com/v6/latest/{from_currency.upper()}"
+        data = _get_json(fx_url)
         rates = data.get("rates", {})
         rate = rates.get(to_currency.upper())
         if rate is None:
             return json.dumps({"error": f"Currency '{to_currency}' not found."})
         return json.dumps({
+            "source": "ExchangeRate-API",
+            "source_url": fx_url,
             "from": from_currency.upper(),
             "to": to_currency.upper(),
             "rate": rate,
@@ -504,14 +690,22 @@ def get_local_currency(country_name: str) -> str:
                 if c.get("code")
             ]
             if currencies:
-                return json.dumps({"country": country.get("name", country_name), "currencies": currencies})
+                return json.dumps({
+                    "source": "ApiCountries",
+                    "source_url": country.get("_source_url", "https://www.apicountries.com/"),
+                    "country": country.get("name", country_name),
+                    "currencies": currencies,
+                })
 
         # Fallback: CountriesNow currency endpoint
-        cn = _get_json("https://countriesnow.space/api/v0.1/countries/currency")
+        cn_url = "https://countriesnow.space/api/v0.1/countries/currency"
+        cn = _get_json(cn_url)
         q = country_name.strip().casefold()
         for entry in cn.get("data", []):
             if entry.get("name", "").casefold() == q or entry.get("iso2", "").casefold() == q:
                 return json.dumps({
+                    "source": "CountriesNow",
+                    "source_url": cn_url,
                     "country": entry.get("name"),
                     "currencies": [{"code": entry.get("currency"), "name": entry.get("currency"), "symbol": ""}],
                 })
@@ -539,6 +733,8 @@ def search_country_info(country_name: str) -> str:
         c = _lookup_country(country_name)
         if c:
             return json.dumps({
+                "source": "ApiCountries",
+                "source_url": c.get("_source_url", "https://www.apicountries.com/"),
                 "name": c.get("name"),
                 "alpha2Code": c.get("alpha2Code"),
                 "capital": c.get("capital"),
@@ -582,6 +778,8 @@ def search_nearby_places(latitude: float, longitude: float, category: str = "tou
         }
         data = _get_json("https://nominatim.openstreetmap.org/reverse?" + urlencode(params))
         return json.dumps({
+            "source": "OpenStreetMap Nominatim",
+            "source_url": f"https://www.openstreetmap.org/?mlat={latitude}&mlon={longitude}#map=14/{latitude}/{longitude}",
             "location": data.get("display_name"),
             "address": data.get("address", {}),
             "type": data.get("type"),
@@ -622,11 +820,15 @@ def search_hotels_in_area(city: str, country: str, budget_level: str) -> str:
             "zoom": 12,
         }
         nom = _get_json("https://nominatim.openstreetmap.org/reverse?" + urlencode(nom_params))
+        lat = place["latitude"]
+        lon = place["longitude"]
         return json.dumps({
+            "source": "OpenStreetMap Nominatim & Open-Meteo",
+            "source_url": f"https://www.openstreetmap.org/?mlat={lat}&mlon={lon}#map=13/{lat}/{lon}",
             "city": place.get("name"),
             "country": place.get("country"),
-            "latitude": place["latitude"],
-            "longitude": place["longitude"],
+            "latitude": lat,
+            "longitude": lon,
             "timezone": place.get("timezone"),
             "area_info": nom.get("display_name"),
             "budget_level": budget_level,
@@ -686,7 +888,7 @@ def get_daylight_hours(latitude: float, longitude: float, target_date: str) -> s
     """
     try:
         parsed = date.fromisoformat(target_date.strip())
-        endpoint, query_date, _, _, note = _resolve_open_meteo_window(parsed, parsed)
+        endpoint, query_date, _, source, note = _resolve_open_meteo_window(parsed, parsed)
 
         params = {
             "latitude": latitude,
@@ -696,9 +898,12 @@ def get_daylight_hours(latitude: float, longitude: float, target_date: str) -> s
             "timezone": "auto",
             "daily": "sunrise,sunset,daylight_duration",
         }
-        data = _get_json(endpoint + "?" + urlencode(params))
+        url = endpoint + "?" + urlencode(params)
+        data = _get_json(url)
         daily = data.get("daily", {})
         result = {
+            "source": source,
+            "source_url": url,
             "date": target_date,
             "sunrise": (daily.get("sunrise") or [None])[0],
             "sunset": (daily.get("sunset") or [None])[0],

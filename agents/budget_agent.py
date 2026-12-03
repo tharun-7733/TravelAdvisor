@@ -50,5 +50,12 @@ CRITICAL FORMAT RULES:
 Itinerary snippet: {itinerary}
 Base lodging on exact nights ({parsed['total_nights'] if parsed else 'N/A'}) and daily costs on exact trip days ({parsed['total_days'] if parsed else 'N/A'}).""")
 
-    response = run_tool_loop(llm, tools, [system, human])
-    return {"budget_estimate": response.content}
+    citations: list[dict] = []
+    response = run_tool_loop(
+        llm,
+        tools,
+        [system, human],
+        agent_name="budget_agent",
+        citations_out=citations,
+    )
+    return {"budget_estimate": response.content, "citations": citations}

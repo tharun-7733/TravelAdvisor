@@ -44,5 +44,12 @@ Use compact bullets or a small Markdown table where useful. Only state facts bac
 We are {travelers} traveler(s) going for {travel_dates}.{geo_hint}
 Write the structured brief concisely.""")
 
-    response = run_tool_loop(llm, tools, [system, human])
-    return {"destination_info": response.content}
+    citations: list[dict] = []
+    response = run_tool_loop(
+        llm,
+        tools,
+        [system, human],
+        agent_name="destination_agent",
+        citations_out=citations,
+    )
+    return {"destination_info": response.content, "citations": citations}

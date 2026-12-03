@@ -23,6 +23,18 @@ def compile_final_plan(state: dict) -> dict:
         else ""
     )
 
+    raw_citations = state.get("citations", [])
+    numbered_citations = [
+        {**item, "index": idx}
+        for idx, item in enumerate(raw_citations, start=1)
+    ]
+    citation_lines = [
+        f"[{c['index']}] **{c.get('provider', 'External API')}** — {c.get('title', 'Retrieved data')}"
+        + (f" ({c['detail']})" if c.get("detail") else "")
+        + (f" · [Source]({c['url']})" if c.get("url") else "")
+        for c in numbered_citations
+    ]
+
     sections = [
         f"# {destination} — Personalized Travel Guide\n\n**Dates:** {dates}{duration_line}  \n**Travelers:** {travelers}  \n**Travel style:** {budget}",
         "## Destination overview & practical details\n\n" + (state.get("destination_info", "").strip() or "Destination details were not available."),
@@ -31,5 +43,7 @@ def compile_final_plan(state: dict) -> dict:
         "## Where to stay\n\n" + (state.get("hotel_recommendations", "").strip() or "Accommodation recommendations were not available."),
         "## Weather & packing\n\n" + (state.get("weather_info", "").strip() or "Weather guidance was not available."),
     ]
+    if citation_lines:
+        sections.append("## Sources & citations\n\n" + "\n".join(f"- {line}" for line in citation_lines))
     guide = "\n\n".join(sections)
     return {"final_plan": guide, "completed_agents": ["compile"]}

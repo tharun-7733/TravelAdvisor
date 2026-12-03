@@ -49,6 +49,7 @@ def main():
         "final_plan": "",
         "next": "",
         "completed_agents": [],
+        "citations": [],
     }
 
     graph = build_graph()

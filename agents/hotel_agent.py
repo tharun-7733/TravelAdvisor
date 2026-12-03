@@ -44,5 +44,12 @@ Clearly label estimates and do not claim availability or live prices.""")
 Context: {destination_info}
 Recommend 3 options suited to the budget, mixing value and one distinctive stay when appropriate. Keep each row concise.""")
 
-    response = run_tool_loop(llm, tools, [system, human])
-    return {"hotel_recommendations": response.content}
+    citations: list[dict] = []
+    response = run_tool_loop(
+        llm,
+        tools,
+        [system, human],
+        agent_name="hotel_agent",
+        citations_out=citations,
+    )
+    return {"hotel_recommendations": response.content, "citations": citations}

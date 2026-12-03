@@ -60,6 +60,7 @@ async def stream_trip(req: TripRequest):
         "final_plan": "",
         "next": "",
         "completed_agents": [],
+        "citations": [],
     }
 
     graph = build_graph()
@@ -118,6 +119,10 @@ async def stream_trip(req: TripRequest):
                 "budget_estimate": final_state.get("budget_estimate", ""),
                 "hotel_recommendations": final_state.get("hotel_recommendations", ""),
                 "weather_info": final_state.get("weather_info", ""),
+                "citations": [
+                    {**c, "index": idx}
+                    for idx, c in enumerate(final_state.get("citations", []), start=1)
+                ],
             })
         else:
             yield send("error", {"message": "Unable to assemble final plan. Please try again."})

@@ -28,17 +28,22 @@ import {
   LayoutList,
   Table2,
   AlertCircle,
+  ShieldCheck,
+  ExternalLink,
+  BookOpenCheck,
 } from 'lucide-react'
 import ReactMarkdown, { type Components } from 'react-markdown'
 import Header from '../components/Header'
 import {
   extractMarkdownSection,
+  normalizeCitations,
   parseBudgetBreakdown,
   parseDestinationSubsections,
   parseHotelRecommendations,
   parseItineraryDays,
   parseTripDates,
   parseWeatherAndPacking,
+  type CitationItem,
 } from '../utils/guideParser'
 
 interface ResultData {
@@ -54,6 +59,7 @@ interface ResultData {
   budget_estimate?: string
   hotel_recommendations?: string
   weather_info?: string
+  citations?: CitationItem[]
 }
 
 const NAV_ITEMS = [
@@ -62,6 +68,7 @@ const NAV_ITEMS = [
   { id: 'budget', label: 'Budget' },
   { id: 'stay', label: 'Stay' },
   { id: 'pack', label: 'Weather & Packing' },
+  { id: 'sources', label: 'Sources' },
 ]
 
 function textFromChildren(children: ReactNode): string {
@@ -166,6 +173,63 @@ function budgetIconForCategory(category: string) {
   return { Icon: Receipt, color: '#c3beb2' }
 }
 
+const SECTION_LABELS: Record<string, string> = {
+  overview: 'Overview',
+  itinerary: 'Itinerary',
+  budget: 'Budget',
+  stay: 'Where to Stay',
+  weather: 'Weather',
+}
+
+function SectionCitationsBar({
+  citations,
+  onJumpToCitation,
+}: {
+  citations: CitationItem[]
+  onJumpToCitation: (index: number) => void
+}) {
+  if (citations.length === 0) return null
+  return (
+    <div className="mt-4 flex flex-wrap items-center gap-2 border-t pt-3.5" style={{ borderColor: 'rgba(255,255,255,0.07)' }}>
+      <span className="inline-flex items-center gap-1 text-[10px] font-semibold uppercase tracking-[0.12em]" style={{ color: '#9d998d' }}>
+        <ShieldCheck className="h-3.5 w-3.5" style={{ color: '#58c79a' }} /> Sources:
+      </span>
+      {citations.map((cit, idx) => {
+        const num = cit.index ?? idx + 1
+        return (
+          <div
+            key={`${cit.provider}-${num}`}
+            className="inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px]"
+            style={{ borderColor: 'rgba(88,199,154,0.25)', background: 'rgba(88,199,154,0.06)', color: '#d7f3e6' }}
+          >
+            <button
+              type="button"
+              onClick={() => onJumpToCitation(num)}
+              className="font-semibold hover:underline"
+              style={{ color: '#58c79a' }}
+              title={cit.title}
+            >
+              [{num}] {cit.provider}
+            </button>
+            {cit.url && (
+              <a
+                href={cit.url}
+                target="_blank"
+                rel="noreferrer"
+                aria-label={`Verify ${cit.provider}`}
+                className="opacity-75 transition-opacity hover:opacity-100"
+                style={{ color: '#9ee5c6' }}
+              >
+                <ExternalLink className="h-3 w-3" />
+              </a>
+            )}
+          </div>
+        )
+      })}
+    </div>
+  )
+}
+
 export default function ResultPage() {
   const location = useLocation()
   const navigate = useNavigate()
@@ -224,6 +288,22 @@ export default function ResultPage() {
   const parsedBudget = useMemo(() => parseBudgetBreakdown(budgetRaw), [budgetRaw])
   const parsedStays = useMemo(() => parseHotelRecommendations(staysRaw), [staysRaw])
   const parsedWeather = useMemo(() => parseWeatherAndPacking(weatherRaw), [weatherRaw])
+  const citations = useMemo(() => normalizeCitations(data?.citations, md), [data?.citations, md])
+
+  const citationsBySection = useMemo(() => {
+    const grouped: Record<string, CitationItem[]> = {
+      overview: [],
+      itinerary: [],
+      budget: [],
+      stay: [],
+      weather: [],
+    }
+    for (const cit of citations) {
+      const bucket = grouped[cit.section] ? cit.section : 'overview'
+      grouped[bucket].push(cit)
+    }
+    return grouped
+  }, [citations])
 
   useEffect(() => {
     setCheckedPack({})
@@ -282,6 +362,14 @@ export default function ResultPage() {
     const target = document.getElementById(id)
     if (!target) return
     setActiveSection(id)
+    const top = target.getBoundingClientRect().top + window.scrollY - 132
+    window.scrollTo({ top: Math.max(0, top), behavior: 'smooth' })
+  }
+
+  const jumpToCitation = (index: number) => {
+    const target = document.getElementById(`source-${index}`) || document.getElementById('sources')
+    if (!target) return
+    setActiveSection('sources')
     const top = target.getBoundingClientRect().top + window.scrollY - 132
     window.scrollTo({ top: Math.max(0, top), behavior: 'smooth' })
   }
@@ -398,6 +486,17 @@ export default function ResultPage() {
               <Wallet className="h-3.5 w-3.5" style={{ color: '#e0b25a' }} />
               {budgetLabel} style
             </span>
+            {citations.length > 0 && (
+              <a
+                href="#sources"
+                onClick={event => scrollToSection(event, 'sources')}
+                className="inline-flex items-center gap-1.5 rounded-full border px-3.5 py-1.5 text-xs font-medium transition-colors hover:bg-emerald-500/15"
+                style={{ borderColor: 'rgba(88,199,154,0.35)', background: 'rgba(88,199,154,0.08)', color: '#9ee5c6' }}
+              >
+                <ShieldCheck className="h-3.5 w-3.5" style={{ color: '#58c79a' }} />
+                {citations.length} verified data source{citations.length === 1 ? '' : 's'}
+              </a>
+            )}
           </div>
 
           {/* 4-Card Snapshot Grid */}
@@ -458,6 +557,7 @@ export default function ResultPage() {
                 <Compass className="h-4 w-4" /> {overviewSub.title}
               </div>
               <StructuredMarkdown content={overviewSub.content} />
+              <SectionCitationsBar citations={citationsBySection.overview} onJumpToCitation={jumpToCitation} />
             </div>
           )}
         </header>
@@ -640,6 +740,7 @@ export default function ResultPage() {
                 <StructuredMarkdown content={parsedItinerary.extraNotes} />
               </div>
             )}
+            <SectionCitationsBar citations={citationsBySection.itinerary} onJumpToCitation={jumpToCitation} />
           </section>
 
           {/* BUDGET */}
@@ -708,10 +809,12 @@ export default function ResultPage() {
                     <StructuredMarkdown content={parsedBudget.extraNotes} />
                   </div>
                 )}
+                <SectionCitationsBar citations={citationsBySection.budget} onJumpToCitation={jumpToCitation} />
               </div>
             ) : (
               <div className="rounded-2xl border p-5 sm:p-7" style={{ borderColor: 'rgba(255,255,255,0.08)', background: '#101012' }}>
                 <StructuredMarkdown content={budgetRaw || 'A budget estimate was not available.'} />
+                <SectionCitationsBar citations={citationsBySection.budget} onJumpToCitation={jumpToCitation} />
               </div>
             )}
           </section>
@@ -763,10 +866,12 @@ export default function ResultPage() {
                     <StructuredMarkdown content={parsedStays.extraNotes} />
                   </div>
                 )}
+                <SectionCitationsBar citations={citationsBySection.stay} onJumpToCitation={jumpToCitation} />
               </div>
             ) : (
               <div className="rounded-2xl border p-5 sm:p-7" style={{ borderColor: 'rgba(255,255,255,0.08)', background: '#101012' }}>
                 <StructuredMarkdown content={staysRaw || 'Accommodation recommendations were not available.'} />
+                <SectionCitationsBar citations={citationsBySection.stay} onJumpToCitation={jumpToCitation} />
               </div>
             )}
           </section>
@@ -865,6 +970,94 @@ export default function ResultPage() {
                   <StructuredMarkdown content={parsedWeather.packingMarkdown || 'No specific packing notes available.'} />
                 )}
               </div>
+            </div>
+            <SectionCitationsBar citations={citationsBySection.weather} onJumpToCitation={jumpToCitation} />
+          </section>
+
+          {/* SOURCES & CITATIONS */}
+          <section id="sources" className="scroll-mt-[132px]">
+            <div className="mb-4">
+              <p className="text-[10px] font-semibold uppercase tracking-[0.16em]" style={{ color: '#58c79a' }}>
+                Data provenance &amp; verification
+              </p>
+              <h2 className="text-2xl font-semibold sm:text-3xl" style={{ fontFamily: "'Fraunces', Georgia, serif", color: '#f2efe8' }}>
+                Sources &amp; citations
+              </h2>
+            </div>
+
+            <div className="rounded-2xl border p-5 sm:p-7" style={{ borderColor: 'rgba(255,255,255,0.08)', background: '#101012' }}>
+              <div className="mb-5 flex items-start gap-3 rounded-xl border px-4 py-3 text-xs leading-relaxed" style={{ borderColor: 'rgba(88,199,154,0.22)', background: 'rgba(88,199,154,0.06)', color: '#cce9dc' }}>
+                <BookOpenCheck className="mt-0.5 h-4 w-4 shrink-0" style={{ color: '#58c79a' }} />
+                <span>
+                  Coordinates, country details, exchange rates, daylight times, and weather records below were retrieved directly from live external APIs during this run. Editorial suggestions and price ranges are AI estimates anchored to these verified inputs.
+                </span>
+              </div>
+
+              {citations.length > 0 ? (
+                <div className="grid gap-3 sm:grid-cols-2">
+                  {citations.map((cit, idx) => {
+                    const num = cit.index ?? idx + 1
+                    const sectionLabel = SECTION_LABELS[cit.section] || 'Overview'
+                    return (
+                      <div
+                        key={`${cit.provider}-${num}`}
+                        id={`source-${num}`}
+                        className="flex scroll-mt-[140px] flex-col justify-between rounded-xl border p-4"
+                        style={{ borderColor: 'rgba(255,255,255,0.08)', background: '#151518' }}
+                      >
+                        <div>
+                          <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+                            <div className="flex items-center gap-2">
+                              <span
+                                className="inline-flex h-5 min-w-[20px] items-center justify-center rounded-md px-1.5 text-[11px] font-semibold"
+                                style={{ background: 'rgba(88,199,154,0.16)', color: '#58c79a' }}
+                              >
+                                [{num}]
+                              </span>
+                              <span className="text-xs font-semibold" style={{ color: '#f2efe8' }}>
+                                {cit.provider}
+                              </span>
+                            </div>
+                            <span className="rounded-full border px-2 py-0.5 text-[10px]" style={{ borderColor: 'rgba(255,255,255,0.1)', color: '#b9b5aa' }}>
+                              {sectionLabel}
+                            </span>
+                          </div>
+
+                          <div className="text-sm font-medium leading-snug" style={{ color: '#dedacf' }}>
+                            {cit.title}
+                          </div>
+                          {cit.detail && (
+                            <p className="mt-1.5 text-xs leading-relaxed" style={{ color: '#9d998d' }}>
+                              {cit.detail}
+                            </p>
+                          )}
+                        </div>
+
+                        <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t pt-2.5 text-[11px]" style={{ borderColor: 'rgba(255,255,255,0.06)' }}>
+                          <span style={{ color: '#848075' }}>
+                            {cit.retrieved_at ? `Retrieved ${cit.retrieved_at.replace('T', ' ').replace('Z', ' UTC')}` : 'Live API lookup'}
+                          </span>
+                          {cit.url && (
+                            <a
+                              href={cit.url}
+                              target="_blank"
+                              rel="noreferrer"
+                              className="inline-flex items-center gap-1 font-medium underline underline-offset-2 hover:opacity-85"
+                              style={{ color: '#58c79a' }}
+                            >
+                              Verify source <ExternalLink className="h-3 w-3" />
+                            </a>
+                          )}
+                        </div>
+                      </div>
+                    )
+                  })}
+                </div>
+              ) : (
+                <p className="text-sm" style={{ color: '#9d998d' }}>
+                  No external API citations were recorded for this guide.
+                </p>
+              )}
             </div>
           </section>
         </div>
