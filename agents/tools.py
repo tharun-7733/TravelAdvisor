@@ -283,14 +283,242 @@ def _now_utc_iso() -> str:
     return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
+def _clean_wikitext(raw: str, max_chars: int = 1800) -> str:
+    """Convert MediaWiki / Wikivoyage markup into concise, readable travel text."""
+    text = raw or ""
+    # Extract Wikivoyage sleeppricerange template into readable text
+    text = re.sub(
+        r"\{\{\s*sleeppricerange\s*\|\s*([^|}]*)\|\s*([^|}]*)\|\s*([^}]*)\}\}",
+        r"Typical nightly lodging ranges — Budget: \1 | Mid-range: \2 | Splurge: \3.",
+        text,
+        flags=re.IGNORECASE,
+    )
+    # Extract named listing templates (see, do, eat, sleep, drink, buy) into readable bullets
+    def _listing_repl(m):
+        body = m.group(1)
+        fields = {}
+        for part in body.split("|"):
+            if "=" in part:
+                k, v = part.split("=", 1)
+                fields[k.strip().lower()] = v.strip()
+        name = fields.get("name", "")
+        if not name:
+            return ""
+        extras = [fields[k] for k in ("address", "directions", "price", "content") if fields.get(k)]
+        summary = " — ".join([name] + extras[:2])
+        return f"• {summary}"
+
+    text = re.sub(r"\{\{\s*(?:see|do|eat|drink|sleep|buy|listing)\s*\|([^}]+)\}\}", _listing_repl, text, flags=re.IGNORECASE)
+    # Remove file/image links and remaining templates
+    text = re.sub(r"\[\[(?:File|Image):[^\]]+\]\]", "", text, flags=re.IGNORECASE)
+    text = re.sub(r"\{\{[^{}]*\}\}", "", text)
+    text = re.sub(r"\{\{[^{}]*\}\}", "", text)
+    # [[Target|Label]] -> Label, [[Target]] -> Target
+    text = re.sub(r"\[\[[^|\]]+\|([^\]]+)\]\]", r"\1", text)
+    text = re.sub(r"\[\[([^\]]+)\]\]", r"\1", text)
+    # External links [http://... label] -> label
+    text = re.sub(r"\[https?://[^\s\]]+\s+([^\]]+)\]", r"\1", text)
+    text = re.sub(r"\[https?://[^\]]+\]", "", text)
+    text = re.sub(r"'''?", "", text)
+    text = re.sub(r"<[^>]+>", "", text)
+    text = text.replace("&ndash;", "–").replace("&mdash;", "—").replace("&nbsp;", " ")
+    text = re.sub(r"^=+\s*(.*?)\s*=+$", r"\1:", text, flags=re.MULTILINE)
+    text = re.sub(r"\n{3,}", "\n\n", text)
+    return text.strip()[:max_chars]
+
+
+def _resolve_wiki_title(domain: str, query: str) -> tuple[str | None, str | None]:
+    """Resolve an article title and canonical URL on Wikivoyage or Wikipedia."""
+    cleaned = (query or "").strip()
+    if not cleaned:
+        return None, None
+    city_part = cleaned.split(",")[0].strip()
+    for candidate in ([city_part, cleaned] if city_part != cleaned else [cleaned]):
+        try:
+            res = _get_json(
+                f"https://{domain}/w/api.php?"
+                + urlencode({"action": "opensearch", "search": candidate, "limit": 1, "namespace": 0, "format": "json"})
+            )
+            if isinstance(res, list) and len(res) >= 4 and res[1]:
+                return res[1][0], res[3][0]
+        except Exception as exc:
+            logger.debug("Opensearch failed on %s for %r: %s", domain, candidate, exc)
+    return None, None
+
+
+def _fetch_wikivoyage_guide(query: str) -> dict | None:
+    """Fetch structured travel guide excerpts from Wikivoyage (Get in, See, Eat, Sleep)."""
+    title, url = _resolve_wiki_title("en.wikivoyage.org", query)
+    if not title or not url:
+        return None
+
+    def _get_summary():
+        data = _get_json(
+            "https://en.wikivoyage.org/w/api.php?"
+            + urlencode({
+                "action": "query",
+                "prop": "extracts",
+                "titles": title,
+                "explaintext": 1,
+                "exchars": 900,
+                "redirects": 1,
+                "format": "json",
+            })
+        )
+        pages = (data.get("query") or {}).get("pages") or {}
+        return next(iter(pages.values()), {}).get("extract", "")
+
+    def _get_sections():
+        data = _get_json(
+            "https://en.wikivoyage.org/w/api.php?"
+            + urlencode({"action": "parse", "page": title, "prop": "sections", "redirects": 1, "format": "json"})
+        )
+        return (data.get("parse") or {}).get("sections") or []
+
+    try:
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            f_sum = pool.submit(_get_summary)
+            f_sec = pool.submit(_get_sections)
+            summary = f_sum.result()
+            sections_meta = f_sec.result()
+    except Exception as exc:
+        logger.debug("Wikivoyage fetch failed for %r: %s", title, exc)
+        return None
+
+    wanted = {
+        "get_in": ("get in",),
+        "get_around": ("get around",),
+        "see": ("see", "do"),
+        "eat": ("eat",),
+        "sleep": ("sleep",),
+    }
+    chosen: dict[str, tuple[str, str]] = {}
+    for sec in sections_meta:
+        line_lower = (sec.get("line") or "").strip().casefold()
+        for key, aliases in wanted.items():
+            if key not in chosen and line_lower in aliases:
+                chosen[key] = (sec["index"], sec["anchor"])
+
+    def _fetch_section(item: tuple[str, tuple[str, str]]) -> tuple[str, str, str]:
+        key, (sec_idx, anchor) = item
+        data = _get_json(
+            "https://en.wikivoyage.org/w/api.php?"
+            + urlencode({
+                "action": "query",
+                "prop": "revisions",
+                "rvprop": "content",
+                "rvslots": "main",
+                "rvsection": sec_idx,
+                "titles": title,
+                "redirects": 1,
+                "format": "json",
+            })
+        )
+        pages = (data.get("query") or {}).get("pages") or {}
+        page = next(iter(pages.values()), {})
+        raw = ((page.get("revisions") or [{}])[0].get("slots") or {}).get("main", {}).get("*", "")
+        return key, _clean_wikitext(raw, max_chars=1400), f"{url}#{anchor}"
+
+    sections_text: dict[str, str] = {}
+    section_urls: dict[str, str] = {}
+    if chosen:
+        with ThreadPoolExecutor(max_workers=min(len(chosen), 5)) as pool:
+            for key, cleaned_txt, sec_url in pool.map(_fetch_section, chosen.items()):
+                if cleaned_txt:
+                    sections_text[key] = cleaned_txt
+                    section_urls[key] = sec_url
+
+    return {
+        "title": title,
+        "url": url,
+        "summary": summary.strip(),
+        "sections": sections_text,
+        "section_urls": section_urls,
+    }
+
+
+def _fetch_wikipedia_summary(topic: str) -> dict | None:
+    """Fetch verified encyclopedic summary and article URL from Wikipedia."""
+    title, _ = _resolve_wiki_title("en.wikipedia.org", topic)
+    if not title:
+        return None
+    try:
+        data = _get_json(f"https://en.wikipedia.org/api/rest_v1/page/summary/{quote(title)}")
+        extract = (data.get("extract") or "").strip()
+        if not extract:
+            return None
+        return {
+            "title": data.get("title") or title,
+            "description": data.get("description") or "",
+            "extract": extract[:1200],
+            "url": ((data.get("content_urls") or {}).get("desktop") or {}).get("page")
+            or f"https://en.wikipedia.org/wiki/{quote(title.replace(' ', '_'))}",
+        }
+    except Exception as exc:
+        logger.debug("Wikipedia summary failed for %r: %s", topic, exc)
+        return None
+
+
 def prefetch_trip_context(destination: str, travel_dates: str) -> dict:
-    """Resolve deterministic trip duration, geocoding, country currency, USD FX rate, and citations once per request."""
+    """Resolve deterministic dates, geocoding, Wikivoyage guide, Wikipedia overview, currency, and FX once per request."""
     parsed_dates = parse_trip_dates(travel_dates)
     citations: list[dict] = []
     context: dict = {"parsed_dates": parsed_dates, "citations": citations}
     retrieved_at = _now_utc_iso()
 
-    geo = _geocode_place(destination)
+    with ThreadPoolExecutor(max_workers=3) as pool:
+        f_geo = pool.submit(_geocode_place, destination)
+        f_wv = pool.submit(_fetch_wikivoyage_guide, destination)
+        f_wp = pool.submit(_fetch_wikipedia_summary, destination)
+        geo = f_geo.result()
+        wv = f_wv.result()
+        wp = f_wp.result()
+
+    if wv:
+        context["wikivoyage"] = wv
+        sec_urls = wv.get("section_urls") or {}
+        citations.append({
+            "section": "overview",
+            "agent": "prefetch",
+            "provider": "Wikivoyage",
+            "title": f"{wv['title']} Travel Guide — Overview & Getting In",
+            "detail": (wv.get("summary") or "")[:140],
+            "url": sec_urls.get("get_in") or wv["url"],
+            "retrieved_at": retrieved_at,
+        })
+        if wv.get("sections", {}).get("see") or wv.get("sections", {}).get("eat"):
+            citations.append({
+                "section": "itinerary",
+                "agent": "prefetch",
+                "provider": "Wikivoyage",
+                "title": f"{wv['title']} Travel Guide — Sights, Activities & Dining",
+                "detail": "Curated landmarks, districts, and local dining recommendations",
+                "url": sec_urls.get("see") or wv["url"],
+                "retrieved_at": retrieved_at,
+            })
+        if wv.get("sections", {}).get("sleep"):
+            citations.append({
+                "section": "stay",
+                "agent": "prefetch",
+                "provider": "Wikivoyage",
+                "title": f"{wv['title']} Travel Guide — Where to Sleep & Price Tiers",
+                "detail": "Neighborhoods, lodging categories, and local nightly rate benchmarks",
+                "url": sec_urls.get("sleep") or wv["url"],
+                "retrieved_at": retrieved_at,
+            })
+
+    if wp:
+        context["wikipedia"] = wp
+        citations.append({
+            "section": "overview",
+            "agent": "prefetch",
+            "provider": "Wikipedia",
+            "title": f"{wp['title']} — Encyclopedia Reference",
+            "detail": wp.get("description") or wp.get("extract", "")[:120],
+            "url": wp["url"],
+            "retrieved_at": retrieved_at,
+        })
+
     if geo:
         context["geo"] = geo
         citations.append({
@@ -465,6 +693,28 @@ def _build_tool_citation(agent_name: str | None, tool_name: str, args: dict, raw
             "title": f"Geocoding for {payload.get('name') or args.get('city_name')}",
             "detail": f"{payload.get('country')} ({payload.get('latitude')}, {payload.get('longitude')})",
             "url": payload.get("source_url", "https://open-meteo.com/"),
+            "retrieved_at": retrieved_at,
+        }
+
+    if tool_name == "search_wikivoyage_guide":
+        return {
+            "section": section,
+            "agent": agent_name or "destination_agent",
+            "provider": "Wikivoyage",
+            "title": f"{payload.get('title') or args.get('destination')} Travel Guide ({args.get('section', 'all')})",
+            "detail": str(payload.get("summary") or "")[:140],
+            "url": payload.get("url", "https://en.wikivoyage.org/"),
+            "retrieved_at": retrieved_at,
+        }
+
+    if tool_name == "search_wikipedia_info":
+        return {
+            "section": section,
+            "agent": agent_name or "destination_agent",
+            "provider": "Wikipedia",
+            "title": f"{payload.get('title') or args.get('topic')} — Encyclopedia Reference",
+            "detail": str(payload.get("description") or payload.get("extract") or "")[:140],
+            "url": payload.get("url", "https://en.wikipedia.org/"),
             "retrieved_at": retrieved_at,
         }
 
@@ -917,13 +1167,68 @@ def get_daylight_hours(latitude: float, longitude: float, target_date: str) -> s
 
 
 # ═══════════════════════════════════════════════════════════════════════════
+# Trusted Travel Guide & Encyclopedia tools
+# ═══════════════════════════════════════════════════════════════════════════
+
+@tool
+def search_wikivoyage_guide(destination: str, section: str = "all") -> str:
+    """Retrieve curated travel guide content from Wikivoyage (transit, sights, dining, lodging & price ranges).
+
+    Args:
+        destination: City or region name (e.g. "Kyoto", "Paris", "London").
+        section: Specific section ("get_in", "get_around", "see", "eat", "sleep", or "all").
+
+    Returns:
+        JSON with Wikivoyage article summary, requested section text, and canonical Wikivoyage URLs.
+    """
+    guide = _fetch_wikivoyage_guide(destination)
+    if not guide:
+        return json.dumps({"error": f"No Wikivoyage guide found for '{destination}'."})
+
+    sec_key = (section or "all").strip().lower()
+    if sec_key != "all" and sec_key in guide.get("sections", {}):
+        return json.dumps({
+            "source": "Wikivoyage",
+            "title": guide["title"],
+            "url": guide["section_urls"].get(sec_key) or guide["url"],
+            "section": sec_key,
+            "content": guide["sections"][sec_key],
+            "summary": guide["summary"][:400],
+        })
+    return json.dumps({
+        "source": "Wikivoyage",
+        "title": guide["title"],
+        "url": guide["url"],
+        "summary": guide["summary"],
+        "sections": guide["sections"],
+        "section_urls": guide["section_urls"],
+    })
+
+
+@tool
+def search_wikipedia_info(topic: str) -> str:
+    """Retrieve verified cultural, historical, or landmark background from Wikipedia.
+
+    Args:
+        topic: Destination, landmark, or neighborhood name (e.g. "Kyoto", "Fushimi Inari-taisha").
+
+    Returns:
+        JSON with article title, short description, extract, and canonical Wikipedia URL.
+    """
+    info = _fetch_wikipedia_summary(topic)
+    if not info:
+        return json.dumps({"error": f"No Wikipedia article found for '{topic}'."})
+    return json.dumps({"source": "Wikipedia", **info})
+
+
+# ═══════════════════════════════════════════════════════════════════════════
 # Registry: which tools each agent gets
 # ═══════════════════════════════════════════════════════════════════════════
 
 AGENT_TOOLS = {
     "weather_agent": [geocode_location, get_weather_forecast, get_historical_weather],
-    "budget_agent": [convert_currency, get_local_currency, geocode_location],
-    "destination_agent": [search_country_info, geocode_location, search_nearby_places],
-    "hotel_agent": [search_hotels_in_area, geocode_location, get_local_currency],
-    "itinerary_agent": [calculate_trip_days, get_daylight_hours, geocode_location],
+    "budget_agent": [convert_currency, get_local_currency, search_wikivoyage_guide, geocode_location],
+    "destination_agent": [search_wikivoyage_guide, search_wikipedia_info, search_country_info, search_nearby_places, geocode_location],
+    "hotel_agent": [search_wikivoyage_guide, search_hotels_in_area, get_local_currency, geocode_location],
+    "itinerary_agent": [search_wikivoyage_guide, search_wikipedia_info, calculate_trip_days, get_daylight_hours, geocode_location],
 }

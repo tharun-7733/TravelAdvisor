@@ -12,6 +12,7 @@ def run_hotel_agent(state: dict) -> dict:
     ctx = state.get("trip_context") or {}
     geo = ctx.get("geo")
     country_info = ctx.get("country_info") or {}
+    wv = ctx.get("wikivoyage") or {}
     parsed = ctx.get("parsed_dates") or parse_trip_dates(travel_dates)
 
     duration_note = (
@@ -28,17 +29,20 @@ def run_hotel_agent(state: dict) -> dict:
     currencies = country_info.get("currencies") or []
     if currencies:
         geo_hint += f" Local currency: {currencies[0].get('code')} ({currencies[0].get('symbol')})."
+    wv_sleep = (wv.get("sections") or {}).get("sleep", "")
+    if wv_sleep:
+        geo_hint += f"\nWikivoyage Sleep Guide ({(wv.get('section_urls') or {}).get('sleep') or wv.get('url')}):\n{wv_sleep[:1200]}"
 
     llm, tools = llm_with_tools("hotel_agent")
 
-    system = SystemMessage(content="""You are a careful accommodation researcher with access to real data tools.
+    system = SystemMessage(content="""You are a careful accommodation researcher grounded in Wikivoyage lodging guides and OpenStreetMap area context.
 
 WORKFLOW — be fast and thorough:
-1. Call `search_hotels_in_area` to confirm neighborhood context (skip `geocode_location` and `get_local_currency` if city, country, and currency are already verified below).
-2. Using the location data, recommend 3 accommodation options.
+1. Call `search_hotels_in_area` to confirm district/area context (and use the Wikivoyage Sleep guide provided below, or call `search_wikivoyage_guide` if missing).
+2. Recommend 3 well-matched accommodation options (prefer real properties or established neighborhoods and price ranges cited in Wikivoyage).
 
 Return a concise Markdown table with columns: `| Property | Area | Style | Approx. nightly rate | Why it fits |`
-Clearly label estimates and do not claim availability or live prices.""")
+Clearly label typical/guide ranges and do not claim live booking availability.""")
 
     human = HumanMessage(content=f"""Recommend 3 places to stay in {destination} for {travelers} traveler(s) for {travel_dates}{duration_note} with a {budget_range} budget.{geo_hint}
 Context: {destination_info}

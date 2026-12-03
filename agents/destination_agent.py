@@ -10,6 +10,8 @@ def run_destination_agent(state: dict) -> dict:
     ctx = state.get("trip_context") or {}
     geo = ctx.get("geo")
     country_info = ctx.get("country_info")
+    wv = ctx.get("wikivoyage") or {}
+    wp = ctx.get("wikipedia") or {}
 
     geo_hint = ""
     if geo:
@@ -21,24 +23,34 @@ def run_destination_agent(state: dict) -> dict:
         currencies_str = ", ".join(f"{c.get('code')} ({c.get('name')})" for c in (country_info.get("currencies") or []))
         langs_str = ", ".join(country_info.get("languages") or [])
         geo_hint += (
-            f"\nVerified country facts: capital={country_info.get('capital')}, "
+            f"\nVerified country facts (ApiCountries): capital={country_info.get('capital')}, "
             f"languages=[{langs_str}], currencies=[{currencies_str}], "
             f"timezones={country_info.get('timezones')}."
+        )
+    if wp.get("extract"):
+        geo_hint += f"\nWikipedia ({wp.get('url')}): {wp['extract'][:700]}"
+    if wv.get("summary") or wv.get("sections", {}).get("get_in"):
+        wv_get_in = (wv.get("sections") or {}).get("get_in", "")[:800]
+        wv_around = (wv.get("sections") or {}).get("get_around", "")[:500]
+        geo_hint += (
+            f"\nWikivoyage Travel Guide ({wv.get('url')}): {wv.get('summary', '')[:500]}"
+            + (f"\nGet in: {wv_get_in}" if wv_get_in else "")
+            + (f"\nGet around: {wv_around}" if wv_around else "")
         )
 
     llm, tools = llm_with_tools("destination_agent")
 
-    system = SystemMessage(content="""You are a careful, friendly travel researcher with access to real data tools.
+    system = SystemMessage(content="""You are a careful, friendly travel researcher backed by trusted travel guides and encyclopedias (Wikivoyage, Wikipedia, OpenStreetMap, ApiCountries).
 
 WORKFLOW — be fast and thorough:
-1. If location coordinates and country facts are already provided below, only call `search_nearby_places` if extra neighborhood detail helps (skip redundant `geocode_location` and `search_country_info`). Otherwise call the missing tools together in parallel.
+1. Ground your overview and transit logistics in the Wikivoyage and Wikipedia excerpts provided below (you may also call `search_wikivoyage_guide`, `search_wikipedia_info`, or `search_nearby_places` if you need extra detail).
 2. Synthesize facts into a concise, practical travel brief.
 
 Return Markdown under these exact headings:
-- `### Quick-look overview` — key facts (currency, language, timezone, visa notes)
-- `### Getting there & legal basics` — transport, entry requirements, insurance, connectivity, and safety
+- `### Quick-look overview` — key facts (currency, language, timezone, visa notes, cultural context)
+- `### Getting there & legal basics` — airports/rail hubs, local transit, entry requirements, insurance, connectivity, and safety
 
-Use compact bullets or a small Markdown table where useful. Only state facts backed by tool results or verified context. Mark details that need official verification.""")
+Use compact bullets or a small Markdown table where useful. Ground facts in the provided Wikivoyage/Wikipedia/ApiCountries sources and note details that need official embassy/airline verification.""")
 
     human = HumanMessage(content=f"""Tell me everything I need to know about visiting {destination}.
 We are {travelers} traveler(s) going for {travel_dates}.{geo_hint}

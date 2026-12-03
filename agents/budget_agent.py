@@ -13,6 +13,7 @@ def run_budget_agent(state: dict) -> dict:
     geo = ctx.get("geo")
     country_info = ctx.get("country_info") or {}
     fx_usd = ctx.get("fx_usd")
+    wv = ctx.get("wikivoyage") or {}
     parsed = ctx.get("parsed_dates") or parse_trip_dates(travel_dates)
 
     duration_note = (
@@ -29,7 +30,16 @@ def run_budget_agent(state: dict) -> dict:
         hints.append(f"Local currency: {c.get('code')} ({c.get('name')}, {c.get('symbol')})")
     if fx_usd:
         hints.append(f"Live exchange rate: 1 USD = {fx_usd['rate']} {fx_usd['to']}")
-    verified_hint = "\n" + " | ".join(hints) if hints else ""
+    wv_sleep = (wv.get("sections") or {}).get("sleep", "")
+    wv_eat = (wv.get("sections") or {}).get("eat", "")
+    guide_costs = ""
+    if wv_sleep or wv_eat:
+        guide_costs = (
+            f"\nWikivoyage local cost context ({wv.get('url')}): "
+            + (wv_sleep[:500] + " " if wv_sleep else "")
+            + (wv_eat[:400] if wv_eat else "")
+        )
+    verified_hint = ("\n" + " | ".join(hints) if hints else "") + guide_costs
 
     llm, tools = llm_with_tools("budget_agent")
 

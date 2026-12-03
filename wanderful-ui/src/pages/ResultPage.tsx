@@ -989,7 +989,7 @@ export default function ResultPage() {
               <div className="mb-5 flex items-start gap-3 rounded-xl border px-4 py-3 text-xs leading-relaxed" style={{ borderColor: 'rgba(88,199,154,0.22)', background: 'rgba(88,199,154,0.06)', color: '#cce9dc' }}>
                 <BookOpenCheck className="mt-0.5 h-4 w-4 shrink-0" style={{ color: '#58c79a' }} />
                 <span>
-                  Coordinates, country details, exchange rates, daylight times, and weather records below were retrieved directly from live external APIs during this run. Editorial suggestions and price ranges are AI estimates anchored to these verified inputs.
+                  Recommendations, local context, weather, and exchange rates are grounded in trusted internet travel and reference sources retrieved live during this run — including <strong>Wikivoyage</strong>, <strong>Wikipedia</strong>, <strong>OpenStreetMap</strong>, <strong>Open-Meteo</strong>, <strong>ApiCountries</strong>, and <strong>ExchangeRate-API</strong>. Select any citation below to inspect the original page or dataset.
                 </span>
               </div>
 

@@ -10,6 +10,7 @@ def run_itinerary_agent(state: dict) -> dict:
     destination_info = state.get("destination_info", "")[:800]
     ctx = state.get("trip_context") or {}
     geo = ctx.get("geo")
+    wv = ctx.get("wikivoyage") or {}
     parsed = ctx.get("parsed_dates") or parse_trip_dates(travel_dates)
 
     duration_instruction = ""
@@ -28,14 +29,22 @@ def run_itinerary_agent(state: dict) -> dict:
             f"\nVerified coordinates: latitude={geo.get('latitude')}, longitude={geo.get('longitude')} "
             f"({geo.get('name')}, {geo.get('country')})."
         )
+    wv_sections = wv.get("sections") or {}
+    guide_hint = ""
+    if wv_sections.get("see") or wv_sections.get("eat"):
+        guide_hint = (
+            f"\nWikivoyage Sights & Dining ({wv.get('url')}):\n"
+            + (f"See/Do: {wv_sections['see'][:1000]}\n" if wv_sections.get("see") else "")
+            + (f"Eat: {wv_sections['eat'][:700]}" if wv_sections.get("eat") else "")
+        )
 
     llm, tools = llm_with_tools("itinerary_agent")
 
-    system = SystemMessage(content=f"""You are a meticulous, practical trip planner with access to real data tools.
+    system = SystemMessage(content=f"""You are a meticulous, practical trip planner grounded in trusted travel guides (Wikivoyage, Wikipedia) and Open-Meteo daylight data.
 
 WORKFLOW — be fast and accurate:
-1. If exact duration and coordinates are already provided below, immediately call `get_daylight_hours` for the first day (you can skip `geocode_location` and `calculate_trip_days` unless missing).
-2. Build a realistic day-by-day itinerary.
+1. If exact duration and coordinates are already provided below, call `get_daylight_hours` for the first day (and `search_wikipedia_info` / `search_wikivoyage_guide` only if extra sight details are needed).
+2. Prioritize real landmarks, districts, and food areas from the Wikivoyage guide provided below.
 
 CRITICAL RULES:
 - Return ONLY a Markdown table with ONE row for EVERY SINGLE trip day (inclusive of both start and end dates).
@@ -44,9 +53,9 @@ CRITICAL RULES:
 - Keep each cell compact, account for travel time and daylight where relevant, and do not omit dates or invent bookings.
 - For trips over 14 days, keep each activity especially brief.{duration_instruction}""")
 
-    human = HumanMessage(content=f"""Build a concise day-by-day itinerary for {travelers} traveler(s) visiting {destination} for {travel_dates}.{coord_hint}
+    human = HumanMessage(content=f"""Build a concise day-by-day itinerary for {travelers} traveler(s) visiting {destination} for {travel_dates}.{coord_hint}{guide_hint}
 Context: {destination_info}
-Check daylight hours with your tool, then output a single Markdown table with one row per day, including a meal suggestion or local tip where space allows.""")
+Check daylight hours with your tool, then output a single Markdown table with one row per day grounded in real sights and local dining.""")
 
     citations: list[dict] = []
     response = run_tool_loop(
