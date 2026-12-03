@@ -681,7 +681,7 @@ _AGENT_TO_SECTION = {
     "itinerary_agent": "itinerary",
     "budget_agent": "budget",
     "hotel_agent": "stay",
-    "weather_rag_agent": "weather",
+    "weather_agent": "weather",
 }
 
 
@@ -703,7 +703,7 @@ def _build_tool_citation(agent_name: str | None, tool_name: str, args: dict, raw
         span = f"{dates[0]} to {dates[-1]}" if dates else f"{args.get('start_date')} to {args.get('end_date')}"
         return {
             "section": section,
-            "agent": agent_name or "weather_rag_agent",
+            "agent": agent_name or "weather_agent",
             "provider": payload.get("source", "Open-Meteo"),
             "title": f"Daily weather measurements ({span})",
             "detail": f"Timezone: {payload.get('timezone') or 'local'} · {len(dates)} day(s) of temperature, precipitation & wind",
@@ -861,7 +861,7 @@ def run_tool_loop(
 
 
 # ═══════════════════════════════════════════════════════════════════════════
-# Weather tools  (shared & used by weather_rag_agent)
+# Weather tools (used by the direct weather retriever)
 # ═══════════════════════════════════════════════════════════════════════════
 
 @tool
@@ -1288,7 +1288,6 @@ def search_wikipedia_info(topic: str) -> str:
 # ═══════════════════════════════════════════════════════════════════════════
 
 AGENT_TOOLS = {
-    "weather_rag_agent": [geocode_location, get_weather_forecast, get_historical_weather],
     "budget_agent": [convert_currency, get_local_currency, search_wikivoyage_guide, geocode_location],
     "destination_agent": [search_wikivoyage_guide, search_wikipedia_info, search_country_info, search_nearby_places, geocode_location],
     "hotel_agent": [search_wikivoyage_guide, search_hotels_in_area, get_local_currency, geocode_location],

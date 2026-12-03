@@ -60,7 +60,7 @@ def main():
         "itinerary_agent": "Itinerary Planner is building your day-by-day plan...",
         "budget_agent": "Budget Analyst is crunching the numbers...",
         "hotel_agent": "Hotel Scout is finding the best places to stay...",
-        "weather_rag_agent": "Weather RAG Advisor is retrieving climate & weather data...",
+        "weather_agent": "Weather Retriever is fetching weather data...",
         "compile": "Compiling your complete travel guide...",
     }
 
