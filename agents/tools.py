@@ -386,6 +386,7 @@ def _fetch_wikivoyage_guide(query: str) -> dict | None:
         return None
 
     wanted = {
+        "climate": ("climate", "weather"),
         "get_in": ("get in",),
         "get_around": ("get around",),
         "see": ("see", "do"),
@@ -422,7 +423,7 @@ def _fetch_wikivoyage_guide(query: str) -> dict | None:
     sections_text: dict[str, str] = {}
     section_urls: dict[str, str] = {}
     if chosen:
-        with ThreadPoolExecutor(max_workers=min(len(chosen), 5)) as pool:
+        with ThreadPoolExecutor(max_workers=min(len(chosen), 6)) as pool:
             for key, cleaned_txt, sec_url in pool.map(_fetch_section, chosen.items()):
                 if cleaned_txt:
                     sections_text[key] = cleaned_txt
@@ -435,6 +436,90 @@ def _fetch_wikivoyage_guide(query: str) -> dict | None:
         "sections": sections_text,
         "section_urls": section_urls,
     }
+
+
+def _fetch_wikipedia_climate(topic: str) -> dict | None:
+    """Fetch the Climate section (and canonical section URL) from Wikipedia if available."""
+    title, page_url = _resolve_wiki_title("en.wikipedia.org", topic)
+    if not title:
+        return None
+    base_url = page_url or f"https://en.wikipedia.org/wiki/{quote(title.replace(' ', '_'))}"
+    try:
+        sec_data = _get_json(
+            "https://en.wikipedia.org/w/api.php?"
+            + urlencode({"action": "parse", "page": title, "prop": "sections", "redirects": 1, "format": "json"})
+        )
+        sections = (sec_data.get("parse") or {}).get("sections") or []
+        target = next(
+            (s for s in sections if (s.get("line") or "").strip().casefold() in ("climate", "weather", "climate and weather")),
+            None,
+        )
+        if not target:
+            return None
+        content_data = _get_json(
+            "https://en.wikipedia.org/w/api.php?"
+            + urlencode({
+                "action": "query",
+                "prop": "revisions",
+                "rvprop": "content",
+                "rvslots": "main",
+                "rvsection": target["index"],
+                "titles": title,
+                "redirects": 1,
+                "format": "json",
+            })
+        )
+        pages = (content_data.get("query") or {}).get("pages") or {}
+        page = next(iter(pages.values()), {})
+        raw = ((page.get("revisions") or [{}])[0].get("slots") or {}).get("main", {}).get("*", "")
+        cleaned = _clean_wikitext(raw, max_chars=2200)
+        if not cleaned:
+            return None
+        return {
+            "title": f"{title} — Climate",
+            "url": f"{base_url}#{target['anchor']}",
+            "content": cleaned,
+        }
+    except Exception as exc:
+        logger.debug("Wikipedia climate fetch failed for %r: %s", topic, exc)
+        return None
+
+
+def fetch_weather_data_structured(latitude: float, longitude: float, start_date: str, end_date: str) -> dict:
+    """Fetch structured daily weather data (Open-Meteo Forecast/Archive with wttr.in fallback)."""
+    s = date.fromisoformat(start_date.strip())
+    e = date.fromisoformat(end_date.strip())
+    if e < s:
+        s, e = e, s
+    endpoint, q_start, q_end, source, note = _resolve_open_meteo_window(s, e)
+    params = {
+        "latitude": latitude,
+        "longitude": longitude,
+        "start_date": q_start.isoformat(),
+        "end_date": q_end.isoformat(),
+        "timezone": "auto",
+        "daily": "weather_code,temperature_2m_max,temperature_2m_min,precipitation_sum,snowfall_sum,wind_speed_10m_max,sunrise,sunset",
+    }
+    try:
+        url = endpoint + "?" + urlencode(params)
+        data = _get_json(url)
+        if data.get("error"):
+            raise RuntimeError(data.get("reason", "Open-Meteo returned an error."))
+        result = {
+            "source": source,
+            "source_url": url,
+            "timezone": data.get("timezone"),
+            "daily_units": data.get("daily_units", {}),
+            "daily": data.get("daily", {}),
+        }
+        if note:
+            result["note"] = note
+        return result
+    except Exception as om_exc:
+        fallback = _wttr_fallback(latitude, longitude, s, e)
+        if fallback:
+            return fallback
+        raise RuntimeError(f"Weather lookup failed: {om_exc}") from om_exc
 
 
 def _fetch_wikipedia_summary(topic: str) -> dict | None:
@@ -596,7 +681,7 @@ _AGENT_TO_SECTION = {
     "itinerary_agent": "itinerary",
     "budget_agent": "budget",
     "hotel_agent": "stay",
-    "weather_agent": "weather",
+    "weather_rag_agent": "weather",
 }
 
 
@@ -618,7 +703,7 @@ def _build_tool_citation(agent_name: str | None, tool_name: str, args: dict, raw
         span = f"{dates[0]} to {dates[-1]}" if dates else f"{args.get('start_date')} to {args.get('end_date')}"
         return {
             "section": section,
-            "agent": agent_name or "weather_agent",
+            "agent": agent_name or "weather_rag_agent",
             "provider": payload.get("source", "Open-Meteo"),
             "title": f"Daily weather measurements ({span})",
             "detail": f"Timezone: {payload.get('timezone') or 'local'} · {len(dates)} day(s) of temperature, precipitation & wind",
@@ -776,7 +861,7 @@ def run_tool_loop(
 
 
 # ═══════════════════════════════════════════════════════════════════════════
-# Weather tools  (used by weather_agent)
+# Weather tools  (shared & used by weather_rag_agent)
 # ═══════════════════════════════════════════════════════════════════════════
 
 @tool
@@ -811,41 +896,9 @@ def get_weather_forecast(latitude: float, longitude: float, start_date: str, end
         wind speed, weather codes, and sunrise/sunset times.
     """
     try:
-        s = date.fromisoformat(start_date.strip())
-        e = date.fromisoformat(end_date.strip())
-        if e < s:
-            s, e = e, s
-        endpoint, q_start, q_end, source, note = _resolve_open_meteo_window(s, e)
-        params = {
-            "latitude": latitude,
-            "longitude": longitude,
-            "start_date": q_start.isoformat(),
-            "end_date": q_end.isoformat(),
-            "timezone": "auto",
-            "daily": "weather_code,temperature_2m_max,temperature_2m_min,precipitation_sum,snowfall_sum,wind_speed_10m_max,sunrise,sunset",
-        }
-        try:
-            url = endpoint + "?" + urlencode(params)
-            data = _get_json(url)
-            if data.get("error"):
-                raise RuntimeError(data.get("reason", "Open-Meteo returned an error."))
-            result = {
-                "source": source,
-                "source_url": url,
-                "timezone": data.get("timezone"),
-                "daily_units": data.get("daily_units", {}),
-                "daily": data.get("daily", {}),
-            }
-            if note:
-                result["note"] = note
-            return json.dumps(result)
-        except Exception as om_exc:
-            fallback = _wttr_fallback(latitude, longitude, s, e)
-            if fallback:
-                return json.dumps(fallback)
-            return json.dumps({"error": f"Weather lookup failed: {om_exc}"})
+        return json.dumps(fetch_weather_data_structured(latitude, longitude, start_date, end_date))
     except Exception as exc:
-        return json.dumps({"error": f"Weather lookup failed: {exc}"})
+        return json.dumps({"error": str(exc)})
 
 
 @tool
@@ -1235,7 +1288,7 @@ def search_wikipedia_info(topic: str) -> str:
 # ═══════════════════════════════════════════════════════════════════════════
 
 AGENT_TOOLS = {
-    "weather_agent": [geocode_location, get_weather_forecast, get_historical_weather],
+    "weather_rag_agent": [geocode_location, get_weather_forecast, get_historical_weather],
     "budget_agent": [convert_currency, get_local_currency, search_wikivoyage_guide, geocode_location],
     "destination_agent": [search_wikivoyage_guide, search_wikipedia_info, search_country_info, search_nearby_places, geocode_location],
     "hotel_agent": [search_wikivoyage_guide, search_hotels_in_area, get_local_currency, geocode_location],

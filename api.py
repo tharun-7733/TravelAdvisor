@@ -34,7 +34,7 @@ AGENT_LABELS = {
     "itinerary_agent": "Itinerary Planner",
     "budget_agent": "Budget Analyst",
     "hotel_agent": "Hotel Scout",
-    "weather_agent": "Weather Advisor",
+    "weather_rag_agent": "Weather RAG Advisor",
     "compile": "Compiling Guide",
 }
 

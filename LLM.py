@@ -123,7 +123,7 @@ _AGENT_CONFIG = {
     "itinerary_agent": ("secondary", 6000),
     "budget_agent": ("primary", 1800),
     "hotel_agent": ("primary", 1800),
-    "weather_agent": ("secondary", 1500),
+    "weather_rag_agent": ("secondary", 1500),
 }
 _clients: dict[tuple[str, int], RateLimitedLLM] = {}
 

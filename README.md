@@ -19,7 +19,7 @@ Each trip runs through a staged, parallel LangGraph pipeline with shared context
 flowchart TD
     User([Trip Request]) --> Prefetch[Context Prefetch: Dates & Geocoding]
     Prefetch --> Dest[Destination Expert]
-    Prefetch --> Weather[Weather Advisor]
+    Prefetch --> Weather[Weather RAG Advisor]
     Dest --> Itin[Itinerary Planner]
     Dest --> Hotel[Hotel Scout]
     Itin --> Budget[Budget Analyst]
@@ -31,23 +31,24 @@ flowchart TD
 
 ### Specialist Agents
 
-| Agent | Key Slot (`max_tokens`) | Bound Tools | Scope |
+| Agent | Key Slot (`max_tokens`) | Bound Tools / Pipeline | Scope |
 | :--- | :--- | :--- | :--- |
-| **Destination Expert** | `OPENROUTER_API_KEY` (`650`) | `search_country_info`, `geocode_location`, `search_nearby_places` | Overview, entry/visa checks, highlights, and local context. |
-| **Weather Advisor** | `OPENROUTER_API_KEY_2` (`450`) | `geocode_location`, `get_weather_forecast`, `get_historical_weather` | Live 16-day forecast or prior-year seasonal baseline and packing notes. |
-| **Itinerary Planner** | `OPENROUTER_API_KEY_2` (`2600`) | `calculate_trip_days`, `get_daylight_hours`, `geocode_location` | Exact inclusive day-by-day schedule paced by daylight hours. |
-| **Hotel Scout** | `OPENROUTER_API_KEY` (`550`) | `search_hotels_in_area`, `geocode_location`, `get_local_currency` | Three area-grounded stays matched to budget tier and local currency. |
-| **Budget Analyst** | `OPENROUTER_API_KEY` (`550`) | `convert_currency`, `get_local_currency`, `geocode_location` | Live FX-aware cost breakdown across trip categories and nights. |
-| **Guide Compiler** | — | — | Assembles all specialist outputs without an extra LLM call. |
+| **Destination Expert** | `OPENROUTER_API_KEY` (`2000`) | `search_wikivoyage_guide`, `search_wikipedia_info`, `search_country_info`, `search_nearby_places`, `geocode_location` | Overview, transit, entry/visa checks, and local context. |
+| **Weather RAG Advisor** | `OPENROUTER_API_KEY_2` (`1500`) | Multi-source RAG (Open-Meteo + Wikivoyage `#Climate` + Wikipedia `#Climate`, TF-IDF chunk retrieval) | Cited forecast or prior-year seasonal baseline and packing checklist. |
+| **Itinerary Planner** | `OPENROUTER_API_KEY_2` (`6000`) | `search_wikivoyage_guide`, `search_wikipedia_info`, `calculate_trip_days`, `get_daylight_hours`, `geocode_location` | Exact inclusive day-by-day schedule paced by daylight hours. |
+| **Hotel Scout** | `OPENROUTER_API_KEY` (`1800`) | `search_wikivoyage_guide`, `search_hotels_in_area`, `get_local_currency`, `geocode_location` | Three area-grounded stays matched to budget tier and local currency. |
+| **Budget Analyst** | `OPENROUTER_API_KEY` (`1800`) | `convert_currency`, `get_local_currency`, `search_wikivoyage_guide`, `geocode_location` | Live FX-aware cost breakdown across trip categories and nights. |
+| **Guide Compiler** | — | — | Assembles all specialist outputs and citations without an extra LLM call. |
 
 ---
 
 ## Key Capabilities
 
 - **Parallel Graph & Tool Execution**: Independent agents execute concurrently across two OpenRouter keys; multi-tool turns run in parallel via `ThreadPoolExecutor` inside `run_tool_loop`.
-- **Resilient Live Data APIs**: Uses Open-Meteo (geocoding, forecast, archive, daylight) with Nominatim and `wttr.in` fallbacks, ApiCountries with CountriesNow fallback for country/currency metadata, and ExchangeRate API (`open.er-api.com`) for FX conversion.
+- **Weather RAG Pipeline**: Ingests daily Open-Meteo Forecast/Archive data alongside Wikivoyage and Wikipedia climate sections, chunks and ranks passages via TF-IDF cosine similarity, and generates inline-cited weather and packing guidance.
+- **Trusted Sources & Fallbacks**: Grounds recommendations in Wikivoyage, Wikipedia, OpenStreetMap Nominatim, Open-Meteo (with `wttr.in` fallback), ApiCountries (with CountriesNow fallback), and ExchangeRate-API (`open.er-api.com`), exposing clickable citations in the UI.
 - **Deterministic Date Math**: Inclusive day and night counts are calculated in UTC across both backend (`parse_trip_dates`) and frontend (`guideParser.ts`) to prevent off-by-one discrepancies.
-- **Structured Result Experience**: Interactive Day Explorer and Full Table itinerary views, category budget cards, accommodation cards, session packing checklist, Markdown export, and print/PDF support.
+- **Structured Result Experience**: Interactive Day Explorer and Full Table itinerary views, category budget cards, accommodation cards, session packing checklist, source citations, Markdown export, and print/PDF support.
 - **Split-Key Routing**: Enforces distinct `OPENROUTER_API_KEY` and `OPENROUTER_API_KEY_2` credentials with transient-error retry rather than fabricating missing provider output.
 
 ---
@@ -63,7 +64,7 @@ Travel_advisor/
 │   ├── itinerary_agent.py
 │   ├── budget_agent.py
 │   ├── hotel_agent.py
-│   └── weather_agent.py
+│   └── weather_rag_agent.py      # End-to-end Weather RAG pipeline
 ├── wanderful-ui/
 │   ├── src/
 │   │   ├── components/Header.tsx

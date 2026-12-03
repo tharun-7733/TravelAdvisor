@@ -200,7 +200,7 @@ export function parseDestinationSubsections(markdown: string): DestinationSubsec
   }
 
   for (const line of lines) {
-    const h3 = /^###\s+(.+)$/.exec(line.trim())
+    const h3 = /^(?:\*\*)?###\s+(.+?)(?:\*\*)?$/.exec(line.trim())
     if (h3) {
       flush()
       currentTitle = h3[1].replace(/[*_`]/g, '').trim()
@@ -368,7 +368,7 @@ export function parseWeatherAndPacking(markdown: string): ParsedWeather {
   const packingLines: string[] = []
 
   for (const line of lines) {
-    const h3 = /^###\s+(.+)$/.exec(line.trim())
+    const h3 = /^(?:\*\*)?###\s+(.+?)(?:\*\*)?$/.exec(line.trim())
     if (h3) {
       if (/pack/i.test(h3[1])) {
         mode = 'packing'

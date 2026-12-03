@@ -7,7 +7,7 @@ from agents.destination_agent import run_destination_agent
 from agents.itinerary_agent import run_itinerary_agent
 from agents.budget_agent import run_budget_agent
 from agents.hotel_agent import run_hotel_agent
-from agents.weather_agent import run_weather_agent
+from agents.weather_rag_agent import run_weather_rag_agent
 from agents.tools import prefetch_trip_context
 
 
@@ -68,7 +68,7 @@ def build_graph():
 
     graph.add_node("prefetch", prefetch_node)
     graph.add_node("destination_agent", wrap_agent(run_destination_agent, "destination_agent"))
-    graph.add_node("weather_agent", wrap_agent(run_weather_agent, "weather_agent"))
+    graph.add_node("weather_rag_agent", wrap_agent(run_weather_rag_agent, "weather_rag_agent"))
     graph.add_node("itinerary_agent", wrap_agent(run_itinerary_agent, "itinerary_agent"))
     graph.add_node("hotel_agent", wrap_agent(run_hotel_agent, "hotel_agent"))
     graph.add_node("budget_agent", wrap_agent(run_budget_agent, "budget_agent"))
@@ -79,7 +79,7 @@ def build_graph():
 
     # Stage 1 (parallel across primary + secondary OpenRouter keys)
     graph.add_edge("prefetch", "destination_agent")
-    graph.add_edge("prefetch", "weather_agent")
+    graph.add_edge("prefetch", "weather_rag_agent")
 
     # Stage 2 (parallel once destination overview is ready)
     graph.add_edge("destination_agent", "itinerary_agent")
@@ -88,8 +88,8 @@ def build_graph():
     # Stage 3 (budget uses itinerary)
     graph.add_edge("itinerary_agent", "budget_agent")
 
-    # Stage 4: compile once weather, hotel, and budget have all completed
-    graph.add_edge(["weather_agent", "hotel_agent", "budget_agent"], "compile")
+    # Stage 4: compile once weather RAG, hotel, and budget have all completed
+    graph.add_edge(["weather_rag_agent", "hotel_agent", "budget_agent"], "compile")
     graph.add_edge("compile", END)
 
     return graph.compile()

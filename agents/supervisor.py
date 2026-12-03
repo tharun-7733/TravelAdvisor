@@ -3,7 +3,7 @@ from agents.tools import parse_trip_dates
 
 def run_supervisor(state: dict) -> dict:
     completed = state.get("completed_agents", [])
-    sequence = ["destination_agent", "itinerary_agent", "budget_agent", "hotel_agent", "weather_agent", "compile"]
+    sequence = ["destination_agent", "itinerary_agent", "budget_agent", "hotel_agent", "weather_rag_agent", "compile"]
     for step in sequence:
         if step not in completed:
             return {"next": step}
