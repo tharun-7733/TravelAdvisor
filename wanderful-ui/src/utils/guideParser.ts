@@ -227,7 +227,7 @@ export function extractFirstMarkdownTable(markdown: string): MarkdownTableResult
       .replace(/^\|/, '')
       .replace(/\|$/, '')
       .split('|')
-      .map(cell => cell.trim().replace(/\\\|/g, '|'))
+      .map(cell => cell.trim().replace(/\\\|/g, '|').replace(/<br\s*\/?>/gi, ' · '))
 
   const isSeparator = (line: string) => /^\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)+\|?$/.test(line.trim())
 

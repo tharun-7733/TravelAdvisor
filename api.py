@@ -146,4 +146,9 @@ async def plan_trip(req: TripRequest):
 @app.get("/health")
 @app.get("/api/health")
 async def health():
-    return {"status": "ok", "service": "Voyaura Travel Advisor"}
+    return {
+        "status": "ok",
+        "service": "Voyaura Travel Advisor",
+        "citations": True,
+        "trusted_sources": ["Wikivoyage", "Wikipedia", "OpenStreetMap", "Open-Meteo", "ApiCountries", "ExchangeRate-API"],
+    }

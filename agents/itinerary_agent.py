@@ -51,7 +51,7 @@ CRITICAL RULES:
 - Never output fewer or more rows than the total number of trip days.
 - Use columns: Day | Base city | Morning | Afternoon | Evening.
 - Keep each cell compact, account for travel time and daylight where relevant, and do not omit dates or invent bookings.
-- For trips over 14 days, keep each activity especially brief.{duration_instruction}""")
+- For trips over 14 days, keep each cell ultra-compact (max 8–12 words per cell) so ALL {parsed['total_days'] if parsed else 'requested'} rows fit completely without truncation.{duration_instruction}""")
 
     human = HumanMessage(content=f"""Build a concise day-by-day itinerary for {travelers} traveler(s) visiting {destination} for {travel_dates}.{coord_hint}{guide_hint}
 Context: {destination_info}

@@ -109,7 +109,7 @@ function splitMarkdownTables(markdown: string): MarkdownChunk[] {
     if (value) chunks.push({ type: 'text', value })
     textLines = []
   }
-  const parseCells = (line: string) => line.trim().replace(/^\|/, '').replace(/\|$/, '').split('|').map(cell => cell.trim().replace(/\\\|/g, '|'))
+  const parseCells = (line: string) => line.trim().replace(/^\|/, '').replace(/\|$/, '').split('|').map(cell => cell.trim().replace(/\\\|/g, '|').replace(/<br\s*\/?>/gi, ' · '))
   const isSeparator = (line: string) => /^\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)+\|?$/.test(line.trim())
 
   for (let i = 0; i < lines.length;) {
