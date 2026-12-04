@@ -415,8 +415,8 @@ export default function ResultPage() {
 
   return (
     <div className="min-h-screen" style={{ background: '#0a0a0b', color: '#f2efe8', fontFamily: "'Inter', system-ui, sans-serif" }}>
-      <Header />
-      <div className="fixed left-0 right-0 top-[72px] z-40 border-b print:hidden" style={{ background: 'rgba(10,10,11,0.88)', backdropFilter: 'blur(14px)', borderColor: 'rgba(255,255,255,0.07)' }}>
+      <Header solid />
+      <div className="fixed left-0 right-0 top-[72px] z-40 border-b print:hidden" style={{ background: 'rgba(10,10,11,0.92)', backdropFilter: 'blur(14px)', WebkitBackdropFilter: 'blur(14px)', borderColor: 'rgba(255,255,255,0.07)' }}>
         <nav aria-label="Guide sections" className="mx-auto flex h-12 max-w-5xl items-center gap-1 overflow-x-auto px-4" style={{ scrollbarWidth: 'none' }}>
           {NAV_ITEMS.map(({ id, label }) => (
             <a
