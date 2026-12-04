@@ -49,7 +49,7 @@ export default function HeroPage() {
 
       <Header />
 
-      <main className="relative z-20 flex-1 flex flex-col items-center justify-between pt-[8vh] pb-14 px-4">
+      <main className="relative z-20 flex-1 flex flex-col items-center justify-between pt-[3vh] pb-14 px-4">
         {/* Top Text */}
         <div className={`flex flex-col items-center text-center transition-all duration-1000 ${mounted ? 'opacity-100 translate-y-0' : 'opacity-0 translate-y-6'}`}>
           <h1 style={{ fontWeight: 400, fontSize: 'clamp(40px, 5.4vw, 72px)', lineHeight: 2.0, letterSpacing: '-0.02em', color: '#fff' }}>

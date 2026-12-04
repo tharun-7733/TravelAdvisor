@@ -1,6 +1,6 @@
 from langchain_core.messages import SystemMessage, HumanMessage
 from LLM import llm_with_tools
-from agents.tools import run_tool_loop
+from agents.tools import build_transport_booking_sources, run_tool_loop
 
 
 def run_destination_agent(state: dict) -> dict:
@@ -37,6 +37,12 @@ def run_destination_agent(state: dict) -> dict:
             + (f"\nGet in: {wv_get_in}" if wv_get_in else "")
             + (f"\nGet around: {wv_around}" if wv_around else "")
         )
+    booking_sources = ctx.get("booking_sources") or build_transport_booking_sources(
+        destination, geo=geo, parsed_dates=ctx.get("parsed_dates"), country_info=country_info
+    )
+    if booking_sources:
+        links_hint = " | ".join(f"{s['mode']}: {s['provider']} ({s['url']})" for s in booking_sources)
+        geo_hint += f"\nAvailable flight/train/transit booking portals: {links_hint}"
 
     llm, tools = llm_with_tools("destination_agent")
 
@@ -48,9 +54,9 @@ WORKFLOW — be fast and thorough:
 
 Return Markdown under these exact headings:
 - `### Quick-look overview` — key facts (currency, language, timezone, visa notes, cultural context)
-- `### Getting there & legal basics` — airports/rail hubs, local transit, entry requirements, insurance, connectivity, and safety
+- `### Getting there & legal basics` — airports/flights, train stations/railways, intercity buses, clickable Markdown links to the booking portals below, entry requirements, insurance, connectivity, and safety
 
-Use compact bullets or a small Markdown table where useful. Ground facts in the provided Wikivoyage/Wikipedia/ApiCountries sources and note details that need official embassy/airline verification.""")
+Use compact bullets or a small Markdown table where useful. Ground facts in the provided Wikivoyage/Wikipedia/ApiCountries sources and note details that need official airline/rail verification.""")
 
     human = HumanMessage(content=f"""Tell me everything I need to know about visiting {destination}.
 We are {travelers} traveler(s) going for {travel_dates}.{geo_hint}
@@ -64,4 +70,8 @@ Write the structured brief concisely.""")
         agent_name="destination_agent",
         citations_out=citations,
     )
-    return {"destination_info": response.content, "citations": citations}
+    dest_text = (getattr(response, "content", "") or "").strip()
+    if booking_sources and dest_text and not any(s["url"] in dest_text for s in booking_sources):
+        booking_md = " · ".join(f"[{s['provider']} ({s['mode']})]({s['url']})" for s in booking_sources)
+        dest_text += f"\n\n**Booking & route portals to reach {destination}:** {booking_md}"
+    return {"destination_info": dest_text, "citations": citations}

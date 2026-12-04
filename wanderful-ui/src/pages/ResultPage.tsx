@@ -369,7 +369,7 @@ export default function ResultPage() {
     const target = document.getElementById(id)
     if (!target) return
     setActiveSection(id)
-    const top = target.getBoundingClientRect().top + window.scrollY - 132
+    const top = target.getBoundingClientRect().top + window.scrollY - 24
     window.scrollTo({ top: Math.max(0, top), behavior: 'smooth' })
   }
 
@@ -380,7 +380,7 @@ export default function ResultPage() {
       const target = document.getElementById(`source-${index}`) || document.getElementById('sources')
       if (!target) return
       setActiveSection('sources')
-      const top = target.getBoundingClientRect().top + window.scrollY - 132
+      const top = target.getBoundingClientRect().top + window.scrollY - 24
       window.scrollTo({ top: Math.max(0, top), behavior: 'smooth' })
       target.focus({ preventScroll: true })
     }, 30)
@@ -416,7 +416,7 @@ export default function ResultPage() {
   return (
     <div className="min-h-screen" style={{ background: '#0a0a0b', color: '#f2efe8', fontFamily: "'Inter', system-ui, sans-serif" }}>
       <Header solid />
-      <div className="fixed left-0 right-0 top-[72px] z-40 border-b print:hidden" style={{ background: 'rgba(10,10,11,0.92)', backdropFilter: 'blur(14px)', WebkitBackdropFilter: 'blur(14px)', borderColor: 'rgba(255,255,255,0.07)' }}>
+      <div className="relative z-40 border-b print:hidden" style={{ background: 'rgba(10,10,11,0.92)', borderColor: 'rgba(255,255,255,0.07)' }}>
         <nav aria-label="Guide sections" className="mx-auto flex h-12 max-w-5xl items-center gap-1 overflow-x-auto px-4" style={{ scrollbarWidth: 'none' }}>
           {NAV_ITEMS.map(({ id, label }) => (
             <a
@@ -436,7 +436,7 @@ export default function ResultPage() {
         </nav>
       </div>
 
-      <main className="mx-auto w-full max-w-5xl px-4 pb-20 pt-[148px] sm:px-6">
+      <main className="mx-auto w-full max-w-5xl px-4 pb-20 pt-8 sm:px-6">
         {/* Top utility actions */}
         <div className="mb-8 flex flex-wrap items-center justify-between gap-3 print:hidden">
           <button
@@ -474,7 +474,7 @@ export default function ResultPage() {
         </div>
 
         {/* HERO & TRIP SNAPSHOT */}
-        <header id="overview" className="mb-10 scroll-mt-[132px]">
+        <header id="overview" className="mb-10 scroll-mt-6">
           <p className="mb-3 text-[10px] font-semibold uppercase tracking-[0.18em]" style={{ color: '#ff9a83' }}>
             Personalized travel dossier
           </p>
@@ -579,7 +579,7 @@ export default function ResultPage() {
 
         <div className="space-y-10">          
           {/* ITINERARY */}
-          <section id="itinerary" className="scroll-mt-[132px]">
+          <section id="itinerary" className="scroll-mt-6">
             <div className="mb-4 flex flex-wrap items-end justify-between gap-4">
               <div>
                 <p className="text-[10px] font-semibold uppercase tracking-[0.16em]" style={{ color: '#ff9a83' }}>
@@ -759,7 +759,7 @@ export default function ResultPage() {
           </section>
 
           {/* BUDGET */}
-          <section id="budget" className="scroll-mt-[132px]">
+          <section id="budget" className="scroll-mt-6">
             <div className="mb-4">
               <p className="text-[10px] font-semibold uppercase tracking-[0.16em]" style={{ color: '#e0b25a' }}>
                 Financial plan · {budgetLabel}
@@ -835,7 +835,7 @@ export default function ResultPage() {
           </section>
 
           {/* WHERE TO STAY */}
-          <section id="stay" className="scroll-mt-[132px]">
+          <section id="stay" className="scroll-mt-6">
             <div className="mb-4">
               <p className="text-[10px] font-semibold uppercase tracking-[0.16em]" style={{ color: '#8fa8ff' }}>
                 Curated accommodations{tripDates.totalNights ? ` · ${tripDates.totalNights} night${tripDates.totalNights === 1 ? '' : 's'}` : ''}
@@ -892,7 +892,7 @@ export default function ResultPage() {
           </section>
 
           {/* WEATHER & PACKING */}
-          <section id="pack" className="scroll-mt-[132px]">
+          <section id="pack" className="scroll-mt-6">
             <div className="mb-4">
               <p className="text-[10px] font-semibold uppercase tracking-[0.16em]" style={{ color: '#58c79a' }}>
                 {parsedWeather.isHistorical ? 'Historical climate baseline' : 'Forecast & preparation'}
@@ -1056,7 +1056,7 @@ export default function ResultPage() {
           </section>
 
           {/* SOURCES & CITATIONS */}
-          <section id="sources" className="scroll-mt-[132px]">
+          <section id="sources" className="scroll-mt-6">
             <div className="mb-4">
               <p className="text-[10px] font-semibold uppercase tracking-[0.16em]" style={{ color: '#58c79a' }}>
                 Data provenance &amp; verification
@@ -1115,7 +1115,7 @@ export default function ResultPage() {
                             id={`source-${num}`}
                             tabIndex={-1}
                             aria-label={`Source ${num}: ${cit.provider} — ${cit.title}`}
-                            className="flex scroll-mt-[140px] flex-col justify-between rounded-xl border p-4 transition-all duration-300 focus:outline-none focus-visible:ring-2 focus-visible:ring-[#58c79a]"
+                            className="flex scroll-mt-6 flex-col justify-between rounded-xl border p-4 transition-all duration-300 focus:outline-none focus-visible:ring-2 focus-visible:ring-[#58c79a]"
                             style={{
                               borderColor: isHighlighted ? '#58c79a' : 'rgba(255,255,255,0.08)',
                               background: isHighlighted ? 'rgba(88,199,154,0.08)' : '#151518',

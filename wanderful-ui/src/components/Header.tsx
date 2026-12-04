@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect } from 'react'
 import { Link, useNavigate, useLocation } from 'react-router-dom'
 
 const NAV_LINKS = [
@@ -11,14 +11,6 @@ const NAV_LINKS = [
 export default function Header({ solid = false }: { solid?: boolean }) {
   const navigate = useNavigate()
   const location = useLocation()
-  const [scrolled, setScrolled] = useState(false)
-
-  useEffect(() => {
-    const onScroll = () => setScrolled(window.scrollY > 12)
-    onScroll()
-    window.addEventListener('scroll', onScroll, { passive: true })
-    return () => window.removeEventListener('scroll', onScroll)
-  }, [])
 
   useEffect(() => {
     if (location.hash) {
@@ -30,18 +22,12 @@ export default function Header({ solid = false }: { solid?: boolean }) {
     }
   }, [location.pathname, location.hash])
 
-  const useOpaqueHeader = solid || scrolled
-
   return (
     <header
-      className={`fixed top-0 left-0 right-0 z-50 flex h-[72px] items-center justify-between gap-3 px-4 sm:px-10 transition-colors duration-200 print:hidden ${
-        useOpaqueHeader ? 'border-b border-white/[0.07]' : ''
+      className={`relative z-50 flex h-[72px] w-full shrink-0 items-center justify-between gap-3 px-4 sm:px-10 print:hidden ${
+        solid ? 'border-b border-white/[0.07]' : ''
       }`}
-      style={
-        useOpaqueHeader
-          ? { background: 'rgba(10,10,11,0.92)', backdropFilter: 'blur(14px)', WebkitBackdropFilter: 'blur(14px)' }
-          : undefined
-      }
+      style={solid ? { background: 'rgba(10,10,11,0.92)' } : undefined}
     >
       {/* Brand – left */}
       <button

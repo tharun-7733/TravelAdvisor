@@ -1,6 +1,6 @@
 from langchain_core.messages import SystemMessage, HumanMessage
 from LLM import llm_for_agent, llm_with_tools
-from agents.tools import _fetch_wikivoyage_guide, _now_utc_iso, parse_trip_dates, run_tool_loop
+from agents.tools import _fetch_wikivoyage_guide, _now_utc_iso, build_transport_booking_sources, parse_trip_dates, run_tool_loop
 from agents.budget_faiss_store import BudgetFAISSStore
 
 
@@ -112,6 +112,14 @@ def run_budget_agent(state: dict) -> dict:
         hints.append(f"Local currency: {c.get('code')} ({c.get('name')}, {c.get('symbol')})")
     if fx_usd:
         hints.append(f"Live exchange rate: 1 USD = {fx_usd['rate']} {fx_usd['to']}")
+    booking_sources = ctx.get("booking_sources") or build_transport_booking_sources(
+        destination, geo=geo, parsed_dates=parsed, country_info=country_info
+    )
+    if booking_sources:
+        hints.append(
+            "Booking & fare references: "
+            + ", ".join(f"{s['mode']}: {s['provider']} ({s['url']})" for s in booking_sources)
+        )
     guide_costs = ""
     hits: list[dict] = []
     retrieval_error = None
@@ -143,9 +151,9 @@ WORKFLOW — be fast and accurate:
 CRITICAL FORMAT RULES:
 - Return a concise Markdown table with EXACTLY 3 columns: `| Category | Estimated cost | Notes |`
 - Always include leading and trailing `|` on every table row.
-- Include rows for: Flights, Lodging, Food & dining, Activities, Local transport, Miscellaneous, and **Estimated Total**.
+- Include rows for: `Flights / Train` (round-trip flight estimate and/or intercity train/rail option to reach the destination when rail is available, noting the booking link), `Lodging`, `Food & dining`, `Activities`, `Local transport`, `Miscellaneous`, and `**Estimated Total**`.
 - State the currency (USD and/or local) and whether amounts are per person or trip total.
-- Mention the exchange rate in a short note below the table.""")
+- Mention the exchange rate and include clickable Markdown links to the flight/train booking sources in a short note below the table.""")
 
     human = HumanMessage(content=f"""Give a concise budget breakdown for {travelers} traveler(s) visiting {destination} for {travel_dates}{duration_note} with a {budget_range} budget.{verified_hint}
 Itinerary snippet: {itinerary}
@@ -184,10 +192,11 @@ Base lodging on exact nights ({parsed['total_nights'] if parsed else 'N/A'}) and
         flights_usd = 700 * trav
         total_usd = flights_usd + lodging_usd + food_usd + act_usd + trans_usd + misc_usd
         fx_note = f"Live FX reference: 1 USD = {fx_usd['rate']} {fx_usd['to']}." if fx_usd else "Displayed in USD baseline."
+        booking_md = " · ".join(f"[{s['provider']} ({s['mode']})]({s['url']})" for s in booking_sources)
         budget_text = "\n".join([
             f"| Category | Estimated cost | Notes |",
             f"| --- | --- | --- |",
-            f"| Flights | ~${flights_usd:,} USD | Estimated round-trip airfare for {trav} traveler(s) (varies by origin & booking window). |",
+            f"| Flights / Intercity Train | ~${flights_usd:,} USD (flight) or lower via domestic rail | Estimated round-trip airfare for {trav} traveler(s); check intercity train/flight options if domestic. |",
             f"| Lodging | ~${lodging_usd:,} USD | {budget_range.title()} stay baseline across {max(nights_cnt, 1)} night(s) in {destination}. |",
             f"| Food & dining | ~${food_usd:,} USD | Daily meals & cafés for {days_cnt} day(s) × {trav} traveler(s). |",
             f"| Activities | ~${act_usd:,} USD | Sightseeing, museum passes & guided experiences. |",
@@ -195,8 +204,13 @@ Base lodging on exact nights ({parsed['total_nights'] if parsed else 'N/A'}) and
             f"| Miscellaneous | ~${misc_usd:,} USD | SIM/eSIM, tips & contingency buffer. |",
             f"| **Estimated Total** | **~${total_usd:,} USD** | Total baseline trip estimate for {trav} traveler(s). |",
             "",
-            f"{fx_note} Grounded with {len(hits)} retrieved destination guidance chunk(s).",
+            f"{fx_note} Grounded with {len(hits)} retrieved destination guidance chunk(s)."
+            + (f" Booking links: {booking_md}" if booking_md else ""),
         ])
+
+    if booking_sources and budget_text and not any(s["url"] in budget_text for s in booking_sources):
+        booking_md = " · ".join(f"[{s['provider']} ({s['mode']})]({s['url']})" for s in booking_sources)
+        budget_text += f"\n\n**Check live flight / train fares:** {booking_md}"
 
     if hits:
         default_wv_url = wv.get("url") or "https://en.wikivoyage.org/"

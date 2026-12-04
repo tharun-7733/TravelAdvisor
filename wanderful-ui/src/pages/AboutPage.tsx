@@ -43,7 +43,7 @@ export default function AboutPage() {
       <Header />
 
       {/* Hero */}
-      <section id="about" className="relative flex flex-col items-center justify-center text-center px-6 pt-40 pb-24 overflow-hidden scroll-mt-24">
+      <section id="about" className="relative flex flex-col items-center justify-center text-center px-6 pt-24 pb-24 overflow-hidden scroll-mt-6">
         <div className="absolute top-0 left-1/2 -translate-x-1/2 w-[700px] h-[400px] bg-white/[0.04] blur-[120px] rounded-full pointer-events-none" />
         <div
           className={`transition-all duration-1000 ${mounted ? 'opacity-100 translate-y-0' : 'opacity-0 translate-y-8'}`}

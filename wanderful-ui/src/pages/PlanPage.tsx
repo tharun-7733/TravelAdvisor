@@ -98,8 +98,7 @@ export default function PlanPage() {
     >
       <Header />
 
-      {/* pt-[72px] offsets the fixed header; then we add breathing room */}
-      <main id="guidebook" className="flex-1 flex flex-col items-center px-4 pt-[72px] pb-16 sm:px-6 scroll-mt-24">
+      <main id="guidebook" className="flex-1 flex flex-col items-center px-4 pt-6 pb-16 sm:px-6 scroll-mt-6">
 
         {/* Page header */}
         <div className="w-full max-w-2xl text-center pt-14 pb-10">
