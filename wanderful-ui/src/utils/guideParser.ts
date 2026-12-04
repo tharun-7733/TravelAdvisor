@@ -64,6 +64,7 @@ export interface CitationItem {
   provider: string
   title: string
   detail?: string
+  excerpt?: string
   url?: string
   retrieved_at?: string
 }
@@ -414,6 +415,15 @@ export function normalizeCitations(
   const sectionText = extractMarkdownSection(fallbackFinalPlan, /sources\s*&?\s*citations?/i)
   if (!sectionText) return []
 
+  const inferSection = (text: string): string => {
+    const lower = text.toLowerCase()
+    if (/open-meteo|wttr|weather|climate|forecast/.test(lower)) return 'weather'
+    if (/faiss|rag|currency|exchange|budget|cost|price/.test(lower)) return 'budget'
+    if (/sleep|hotel|stay|lodging|district/.test(lower)) return 'stay'
+    if (/sights|activities|dining|daylight|itinerary/.test(lower)) return 'itinerary'
+    return 'overview'
+  }
+
   const items: CitationItem[] = []
   for (const line of sectionText.split('\n')) {
     const trimmed = line.trim()
@@ -421,19 +431,21 @@ export function normalizeCitations(
     const idxMatch = /\[(\d+)\]/.exec(trimmed)
     const providerMatch = /\*\*([^*]+)\*\*/.exec(trimmed)
     const urlMatch = /\[Source\]\((https?:\/\/[^)]+)\)/.exec(trimmed)
-    const detailMatch = /\(([^)]+)\)(?:\s*·\s*\[Source\])?/.exec(trimmed)
-    const titlePart = trimmed
+    const withoutSource = trimmed.replace(/\s*·\s*\[Source\]\([^)]+\)\s*$/, '').trim()
+    const detailMatch = /\(([^)]+)\)\s*$/.exec(withoutSource)
+    const titlePart = withoutSource
       .replace(/^-\s*(\[\d+\]\s*)?/, '')
       .replace(/\*\*[^*]+\*\*\s*—?\s*/, '')
-      .replace(/\s*·\s*\[Source\]\([^)]+\)\s*$/, '')
       .replace(/\s*\([^)]+\)\s*$/, '')
       .trim()
 
+    const provider = providerMatch?.[1]?.trim() || 'External Source'
+    const title = titlePart || 'Retrieved data'
     items.push({
       index: idxMatch ? Number(idxMatch[1]) : items.length + 1,
-      section: 'overview',
-      provider: providerMatch?.[1]?.trim() || 'External Source',
-      title: titlePart || 'Retrieved data',
+      section: inferSection(`${provider} ${title}`),
+      provider,
+      title,
       detail: detailMatch?.[1]?.trim(),
       url: urlMatch?.[1],
     })

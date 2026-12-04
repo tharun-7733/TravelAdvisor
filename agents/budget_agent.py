@@ -1,23 +1,88 @@
 from langchain_core.messages import SystemMessage, HumanMessage
 from LLM import llm_with_tools
-from agents.tools import parse_trip_dates, run_tool_loop
+from agents.tools import _fetch_wikivoyage_guide, _now_utc_iso, parse_trip_dates, run_tool_loop
 from agents.budget_faiss_store import BudgetFAISSStore
+
+
+def _chunk_text(text: str, max_chars: int = 680) -> list[str]:
+    cleaned = " ".join((text or "").split())
+    if len(cleaned) <= max_chars:
+        return [cleaned] if cleaned else []
+    chunks: list[str] = []
+    start = 0
+    while start < len(cleaned):
+        end = min(len(cleaned), start + max_chars)
+        if end < len(cleaned):
+            boundary = max(cleaned.rfind(". ", start, end), cleaned.rfind(" ", start, end))
+            if boundary > start + max_chars // 2:
+                end = boundary + (1 if cleaned[boundary] == "." else 0)
+        piece = cleaned[start:end].strip()
+        if piece:
+            chunks.append(piece)
+        start = end
+        while start < len(cleaned) and cleaned[start] == " ":
+            start += 1
+    return chunks
 
 
 def _cost_passages(guide: dict) -> list[dict[str, str]]:
     sections = guide.get("sections") or {}
+    section_urls = guide.get("section_urls") or {}
     passages = []
-    for topic in ("sleep", "eat", "see", "do", "get around", "buy"):
+    for topic in ("sleep", "eat", "get_around", "get_in", "see", "do", "buy"):
         text = (sections.get(topic) or "").strip()
         if not text:
             continue
-        # Keep bounded passages while retaining enough context for semantic retrieval.
-        for offset in range(0, len(text), 700):
-            piece = text[offset:offset + 700].strip()
-            if piece:
-                url = (guide.get("section_urls") or {}).get(topic) or guide.get("url", "")
-                passages.append({"topic": topic, "text": piece, "url": url})
+        url = section_urls.get(topic) or guide.get("url", "")
+        for piece in _chunk_text(text):
+            passages.append({"topic": topic, "text": piece, "url": url})
     return passages
+
+
+def _build_rag_citations(hits: list[dict], destination: str, default_url: str) -> list[dict]:
+    """Consolidate retrieved RAG passages per topic/URL with readable excerpts and scores."""
+    grouped: dict[tuple[str, str], dict] = {}
+    for hit in hits:
+        topic = str(hit.get("topic") or "costs").replace("_", " ")
+        url = hit.get("url") or default_url
+        key = (topic, url)
+        score = float(hit.get("score") or 0.0)
+        mode = hit.get("retrieval_mode", "faiss")
+        text = (hit.get("text") or "").strip()
+        entry = grouped.get(key)
+        if entry is None:
+            grouped[key] = {
+                "topic": topic,
+                "url": url,
+                "best_score": score,
+                "mode": mode,
+                "snippets": [text] if text else [],
+            }
+        else:
+            entry["best_score"] = max(entry["best_score"], score)
+            if text and text not in entry["snippets"]:
+                entry["snippets"].append(text)
+
+    retrieved_at = _now_utc_iso()
+    rag_citations: list[dict] = []
+    for entry in grouped.values():
+        mode_label = "FAISS RAG" if entry["mode"] == "faiss" else "Keyword RAG Fallback"
+        provider = f"Wikivoyage ({mode_label})"
+        joined = " … ".join(entry["snippets"])
+        preview = (joined[:190] + "…") if len(joined) > 190 else joined
+        score_text = f"Score {entry['best_score']:.2f}"
+        detail = f"{score_text} · {preview}" if preview else score_text
+        rag_citations.append({
+            "section": "budget",
+            "agent": "budget_agent",
+            "provider": provider,
+            "title": f"Retrieved {entry['topic']} cost guidance ({destination})",
+            "detail": detail,
+            "excerpt": joined,
+            "url": entry["url"],
+            "retrieved_at": retrieved_at,
+        })
+    return rag_citations
 
 
 def run_budget_agent(state: dict) -> dict:
@@ -30,7 +95,7 @@ def run_budget_agent(state: dict) -> dict:
     geo = ctx.get("geo")
     country_info = ctx.get("country_info") or {}
     fx_usd = ctx.get("fx_usd")
-    wv = ctx.get("wikivoyage") or {}
+    wv = ctx.get("wikivoyage") or _fetch_wikivoyage_guide(destination) or {}
     parsed = ctx.get("parsed_dates") or parse_trip_dates(travel_dates)
 
     duration_note = (
@@ -48,12 +113,15 @@ def run_budget_agent(state: dict) -> dict:
     if fx_usd:
         hints.append(f"Live exchange rate: 1 USD = {fx_usd['rate']} {fx_usd['to']}")
     guide_costs = ""
+    hits: list[dict] = []
     retrieval_error = None
     try:
         query = f"Typical {budget_range} travel prices for lodging, food, attractions and local transportation in {destination}."
-        hits = BudgetFAISSStore().search(destination, _cost_passages(wv), query)
+        store = BudgetFAISSStore()
+        hits = store.search(destination, _cost_passages(wv), query)
+        retrieval_error = store.last_embedding_error if not hits else None
         if hits:
-            guide_costs = "\nRetrieved destination cost evidence (Wikivoyage, FAISS semantic search):\n" + "\n".join(
+            guide_costs = "\nRetrieved destination cost evidence (Wikivoyage RAG):\n" + "\n".join(
                 f"[{hit['topic']}] {hit['text']} (source: {hit.get('url') or wv.get('url', 'Wikivoyage')})"
                 for hit in hits
             )
@@ -91,13 +159,18 @@ Base lodging on exact nights ({parsed['total_nights'] if parsed else 'N/A'}) and
         agent_name="budget_agent",
         citations_out=citations,
     )
-    if retrieval_error:
+    if hits:
+        default_wv_url = wv.get("url") or "https://en.wikivoyage.org/"
+        citations.extend(_build_rag_citations(hits, destination, default_wv_url))
+    elif retrieval_error:
         # surfaced as a citation detail to keep operational failures visible without polluting the table
-        citations.append({"section": "budget", "agent": "budget_agent", "provider": "Budget FAISS",
-                          "title": "Destination cost retrieval unavailable", "detail": retrieval_error})
-    else:
-        for hit in locals().get("hits", []):
-            if hit.get("url"):
-                citations.append({"section": "budget", "agent": "budget_agent", "provider": "Wikivoyage",
-                                  "title": f"Local {hit['topic']} cost context", "url": hit["url"]})
+        citations.append({
+            "section": "budget",
+            "agent": "budget_agent",
+            "provider": "Budget FAISS",
+            "title": "Destination cost retrieval unavailable",
+            "detail": retrieval_error,
+            "url": wv.get("url") or "https://en.wikivoyage.org/",
+            "retrieved_at": _now_utc_iso(),
+        })
     return {"budget_estimate": response.content, "citations": citations}

@@ -199,15 +199,16 @@ function SectionCitationsBar({
         return (
           <div
             key={`${cit.provider}-${num}`}
-            className="inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px]"
+            className="inline-flex items-center gap-1 rounded-full border pl-2.5 pr-1.5 py-1 text-[11px]"
             style={{ borderColor: 'rgba(88,199,154,0.25)', background: 'rgba(88,199,154,0.06)', color: '#d7f3e6' }}
           >
             <button
               type="button"
               onClick={() => onJumpToCitation(num)}
-              className="font-semibold hover:underline"
+              className="rounded px-0.5 font-semibold hover:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#58c79a]"
               style={{ color: '#58c79a' }}
-              title={cit.title}
+              title={cit.detail ? `${cit.title} — ${cit.detail}` : cit.title}
+              aria-label={`Jump to citation [${num}]: ${cit.provider} — ${cit.title}`}
             >
               [{num}] {cit.provider}
             </button>
@@ -216,8 +217,9 @@ function SectionCitationsBar({
                 href={cit.url}
                 target="_blank"
                 rel="noreferrer"
-                aria-label={`Verify ${cit.provider}`}
-                className="opacity-75 transition-opacity hover:opacity-100"
+                aria-label={`Open ${cit.provider} source for ${cit.title} in new tab`}
+                title={`Open external source: ${cit.url}`}
+                className="inline-flex items-center justify-center rounded p-1 opacity-80 transition-opacity hover:bg-white/10 hover:opacity-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#58c79a]"
                 style={{ color: '#9ee5c6' }}
               >
                 <ExternalLink className="h-3 w-3" />
@@ -239,6 +241,9 @@ export default function ResultPage() {
   const [selectedDayIndex, setSelectedDayIndex] = useState(0)
   const [itineraryView, setItineraryView] = useState<'explorer' | 'table'>('explorer')
   const [checkedPack, setCheckedPack] = useState<Record<number, boolean>>({})
+  const [sourceFilter, setSourceFilter] = useState<string>('all')
+  const [highlightedCitation, setHighlightedCitation] = useState<number | null>(null)
+  const [expandedExcerpts, setExpandedExcerpts] = useState<Record<number, boolean>>({})
 
   const md = data?.final_plan ?? ''
   const destination = data?.destination || md.match(/^#\s+(.+)$/m)?.[1]?.replace(/[*_`—].*$/, '').trim() || 'Your travel guide'
@@ -367,11 +372,19 @@ export default function ResultPage() {
   }
 
   const jumpToCitation = (index: number) => {
-    const target = document.getElementById(`source-${index}`) || document.getElementById('sources')
-    if (!target) return
-    setActiveSection('sources')
-    const top = target.getBoundingClientRect().top + window.scrollY - 132
-    window.scrollTo({ top: Math.max(0, top), behavior: 'smooth' })
+    setSourceFilter('all')
+    setHighlightedCitation(index)
+    window.setTimeout(() => {
+      const target = document.getElementById(`source-${index}`) || document.getElementById('sources')
+      if (!target) return
+      setActiveSection('sources')
+      const top = target.getBoundingClientRect().top + window.scrollY - 132
+      window.scrollTo({ top: Math.max(0, top), behavior: 'smooth' })
+      target.focus({ preventScroll: true })
+    }, 30)
+    window.setTimeout(() => {
+      setHighlightedCitation(prev => (prev === index ? null : prev))
+    }, 2600)
   }
 
   const handleCopy = () => {
@@ -994,65 +1007,134 @@ export default function ResultPage() {
               </div>
 
               {citations.length > 0 ? (
-                <div className="grid gap-3 sm:grid-cols-2">
-                  {citations.map((cit, idx) => {
-                    const num = cit.index ?? idx + 1
-                    const sectionLabel = SECTION_LABELS[cit.section] || 'Overview'
-                    return (
-                      <div
-                        key={`${cit.provider}-${num}`}
-                        id={`source-${num}`}
-                        className="flex scroll-mt-[140px] flex-col justify-between rounded-xl border p-4"
-                        style={{ borderColor: 'rgba(255,255,255,0.08)', background: '#151518' }}
-                      >
-                        <div>
-                          <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
-                            <div className="flex items-center gap-2">
-                              <span
-                                className="inline-flex h-5 min-w-[20px] items-center justify-center rounded-md px-1.5 text-[11px] font-semibold"
-                                style={{ background: 'rgba(88,199,154,0.16)', color: '#58c79a' }}
-                              >
-                                [{num}]
-                              </span>
-                              <span className="text-xs font-semibold" style={{ color: '#f2efe8' }}>
-                                {cit.provider}
-                              </span>
+                <>
+                  <div className="mb-4 flex flex-wrap items-center gap-2" role="tablist" aria-label="Filter citations by section">
+                    {(['all', 'overview', 'itinerary', 'budget', 'stay', 'weather'] as const).map(sec => {
+                      const count = sec === 'all' ? citations.length : (citationsBySection[sec]?.length || 0)
+                      if (sec !== 'all' && count === 0) return null
+                      const isActive = sourceFilter === sec
+                      return (
+                        <button
+                          key={sec}
+                          type="button"
+                          role="tab"
+                          aria-selected={isActive}
+                          onClick={() => setSourceFilter(sec)}
+                          className="rounded-full border px-3 py-1 text-xs font-medium transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#58c79a]"
+                          style={{
+                            borderColor: isActive ? 'rgba(88,199,154,0.45)' : 'rgba(255,255,255,0.1)',
+                            background: isActive ? 'rgba(88,199,154,0.14)' : '#151518',
+                            color: isActive ? '#9ee5c6' : '#c3beb2',
+                          }}
+                        >
+                          {sec === 'all' ? `All (${count})` : `${SECTION_LABELS[sec] || sec} (${count})`}
+                        </button>
+                      )
+                    })}
+                  </div>
+
+                  <div className="grid gap-3 sm:grid-cols-2">
+                    {citations
+                      .filter(cit => sourceFilter === 'all' || (citationsBySection[cit.section] ? cit.section : 'overview') === sourceFilter)
+                      .map((cit, idx) => {
+                        const num = cit.index ?? idx + 1
+                        const sectionLabel = SECTION_LABELS[cit.section] || 'Overview'
+                        const isHighlighted = highlightedCitation === num
+                        const isExpanded = !!expandedExcerpts[num]
+                        return (
+                          <article
+                            key={`${cit.provider}-${num}`}
+                            id={`source-${num}`}
+                            tabIndex={-1}
+                            aria-label={`Source ${num}: ${cit.provider} — ${cit.title}`}
+                            className="flex scroll-mt-[140px] flex-col justify-between rounded-xl border p-4 transition-all duration-300 focus:outline-none focus-visible:ring-2 focus-visible:ring-[#58c79a]"
+                            style={{
+                              borderColor: isHighlighted ? '#58c79a' : 'rgba(255,255,255,0.08)',
+                              background: isHighlighted ? 'rgba(88,199,154,0.08)' : '#151518',
+                            }}
+                          >
+                            <div>
+                              <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+                                <div className="flex items-center gap-2">
+                                  <span
+                                    className="inline-flex h-5 min-w-[20px] items-center justify-center rounded-md px-1.5 text-[11px] font-semibold"
+                                    style={{ background: 'rgba(88,199,154,0.16)', color: '#58c79a' }}
+                                  >
+                                    [{num}]
+                                  </span>
+                                  <span className="text-xs font-semibold" style={{ color: '#f2efe8' }}>
+                                    {cit.provider}
+                                  </span>
+                                </div>
+                                <span className="rounded-full border px-2 py-0.5 text-[10px]" style={{ borderColor: 'rgba(255,255,255,0.1)', color: '#b9b5aa' }}>
+                                  {sectionLabel}
+                                </span>
+                              </div>
+
+                              <div className="text-sm font-medium leading-snug" style={{ color: '#dedacf' }}>
+                                {cit.url ? (
+                                  <a
+                                    href={cit.url}
+                                    target="_blank"
+                                    rel="noreferrer"
+                                    className="hover:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#58c79a]"
+                                  >
+                                    {cit.title}
+                                  </a>
+                                ) : (
+                                  cit.title
+                                )}
+                              </div>
+                              {cit.detail && (
+                                <p className="mt-1.5 text-xs leading-relaxed" style={{ color: '#9d998d' }}>
+                                  {cit.detail}
+                                </p>
+                              )}
+                              {cit.excerpt && (
+                                <div className="mt-2">
+                                  <button
+                                    type="button"
+                                    aria-expanded={isExpanded}
+                                    onClick={() => setExpandedExcerpts(prev => ({ ...prev, [num]: !prev[num] }))}
+                                    className="text-[11px] font-medium underline underline-offset-2 focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#58c79a]"
+                                    style={{ color: '#9ee5c6' }}
+                                  >
+                                    {isExpanded ? 'Hide retrieved passage' : 'View retrieved passage'}
+                                  </button>
+                                  {isExpanded && (
+                                    <blockquote
+                                      className="mt-2 rounded-lg border px-3 py-2 text-xs leading-relaxed"
+                                      style={{ borderColor: 'rgba(88,199,154,0.2)', background: '#101012', color: '#cfcbbd' }}
+                                    >
+                                      {cit.excerpt}
+                                    </blockquote>
+                                  )}
+                                </div>
+                              )}
                             </div>
-                            <span className="rounded-full border px-2 py-0.5 text-[10px]" style={{ borderColor: 'rgba(255,255,255,0.1)', color: '#b9b5aa' }}>
-                              {sectionLabel}
-                            </span>
-                          </div>
 
-                          <div className="text-sm font-medium leading-snug" style={{ color: '#dedacf' }}>
-                            {cit.title}
-                          </div>
-                          {cit.detail && (
-                            <p className="mt-1.5 text-xs leading-relaxed" style={{ color: '#9d998d' }}>
-                              {cit.detail}
-                            </p>
-                          )}
-                        </div>
-
-                        <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t pt-2.5 text-[11px]" style={{ borderColor: 'rgba(255,255,255,0.06)' }}>
-                          <span style={{ color: '#848075' }}>
-                            {cit.retrieved_at ? `Retrieved ${cit.retrieved_at.replace('T', ' ').replace('Z', ' UTC')}` : 'Live API lookup'}
-                          </span>
-                          {cit.url && (
-                            <a
-                              href={cit.url}
-                              target="_blank"
-                              rel="noreferrer"
-                              className="inline-flex items-center gap-1 font-medium underline underline-offset-2 hover:opacity-85"
-                              style={{ color: '#58c79a' }}
-                            >
-                              Verify source <ExternalLink className="h-3 w-3" />
-                            </a>
-                          )}
-                        </div>
-                      </div>
-                    )
-                  })}
-                </div>
+                            <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t pt-2.5 text-[11px]" style={{ borderColor: 'rgba(255,255,255,0.06)' }}>
+                              <span style={{ color: '#848075' }}>
+                                {cit.retrieved_at ? `Retrieved ${cit.retrieved_at.replace('T', ' ').replace('Z', ' UTC')}` : 'Live API lookup'}
+                              </span>
+                              {cit.url && (
+                                <a
+                                  href={cit.url}
+                                  target="_blank"
+                                  rel="noreferrer"
+                                  aria-label={`Verify ${cit.provider} source: ${cit.title} (opens in new tab)`}
+                                  className="inline-flex items-center gap-1 rounded font-medium underline underline-offset-2 hover:opacity-85 focus-visible:outline focus-visible:outline-2 focus-visible:outline-[#58c79a]"
+                                  style={{ color: '#58c79a' }}
+                                >
+                                  Verify source <ExternalLink className="h-3 w-3" />
+                                </a>
+                              )}
+                            </div>
+                          </article>
+                        )
+                      })}
+                  </div>
+                </>
               ) : (
                 <p className="text-sm" style={{ color: '#9d998d' }}>
                   No external API citations were recorded for this guide.

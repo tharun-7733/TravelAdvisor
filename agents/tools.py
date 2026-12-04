@@ -77,7 +77,10 @@ def _get_json(url: str, timeout: int = 8) -> dict:
     last_exc: Exception | None = None
     payload = None
     for attempt in range(2):
-        request = Request(url, headers={"User-Agent": "VoyauraTravelAdvisor/1.0"})
+        request = Request(
+            url,
+            headers={"User-Agent": "VoyauraTravelAdvisor/1.0 (https://github.com/tharun-7733/TravelAdvisor)"},
+        )
         try:
             with urlopen(request, timeout=timeout) as response:
                 payload = json.loads(response.read().decode("utf-8"))
@@ -461,7 +464,7 @@ def _fetch_wikivoyage_guide(query: str) -> dict | None:
     sections_text: dict[str, str] = {}
     section_urls: dict[str, str] = {}
     if chosen:
-        with ThreadPoolExecutor(max_workers=min(len(chosen), 6)) as pool:
+        with ThreadPoolExecutor(max_workers=min(len(chosen), 2)) as pool:
             for key, cleaned_txt, sec_url in pool.map(_fetch_section, chosen.items()):
                 if cleaned_txt:
                     sections_text[key] = cleaned_txt

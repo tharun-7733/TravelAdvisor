@@ -1,6 +1,6 @@
 """Direct weather retrieval from Open-Meteo with wttr.in and climate guide fallbacks."""
 
-from agents.tools import fetch_climate_fallback, fetch_weather_data_structured, parse_trip_dates
+from agents.tools import _now_utc_iso, fetch_climate_fallback, fetch_weather_data_structured, parse_trip_dates
 
 
 def _climate_citation(climate: dict, detail: str) -> dict:
@@ -11,6 +11,7 @@ def _climate_citation(climate: dict, detail: str) -> dict:
         "title": climate["title"],
         "detail": detail,
         "url": climate["url"],
+        "retrieved_at": _now_utc_iso(),
     }
 
 
@@ -58,6 +59,7 @@ def run_weather_agent(state: dict) -> dict:
                     "title": f"Daily weather data ({dates['start_date']} to {dates['end_date']})",
                     "detail": f"{len(daily.get('time') or [])} day(s); timezone {data.get('timezone') or 'local'}",
                     "url": data.get("source_url", "https://open-meteo.com/"),
+                    "retrieved_at": _now_utc_iso(),
                 }
             ]
 
