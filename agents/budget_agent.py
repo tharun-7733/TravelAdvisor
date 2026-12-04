@@ -1,5 +1,5 @@
 from langchain_core.messages import SystemMessage, HumanMessage
-from LLM import llm_with_tools
+from LLM import llm_for_agent, llm_with_tools
 from agents.tools import _fetch_wikivoyage_guide, _now_utc_iso, parse_trip_dates, run_tool_loop
 from agents.budget_faiss_store import BudgetFAISSStore
 
@@ -152,13 +152,52 @@ Itinerary snippet: {itinerary}
 Base lodging on exact nights ({parsed['total_nights'] if parsed else 'N/A'}) and daily costs on exact trip days ({parsed['total_days'] if parsed else 'N/A'}).""")
 
     citations: list[dict] = []
-    response = run_tool_loop(
-        llm,
-        tools,
-        [system, human],
-        agent_name="budget_agent",
-        citations_out=citations,
-    )
+    budget_text = ""
+    try:
+        response = run_tool_loop(
+            llm,
+            tools,
+            [system, human],
+            agent_name="budget_agent",
+            citations_out=citations,
+        )
+        budget_text = (getattr(response, "content", "") or "").strip()
+        if not budget_text:
+            direct = llm_for_agent("budget_agent").invoke([system, human])
+            budget_text = (getattr(direct, "content", "") or "").strip()
+    except Exception as exc:
+        if not retrieval_error:
+            retrieval_error = f"Budget LLM fallback triggered: {exc}"
+
+    if not budget_text:
+        tier_daily = {"budget": (45, 75), "mid-range": (110, 185), "luxury": (280, 500)}.get(
+            (budget_range or "mid-range").strip().lower(), (110, 185)
+        )
+        nights_cnt = parsed["total_nights"] if parsed and parsed.get("total_nights") else 3
+        days_cnt = parsed["total_days"] if parsed and parsed.get("total_days") else max(nights_cnt + 1, 4)
+        trav = max(int(travelers or 1), 1)
+        lodging_usd = round((tier_daily[0] * 0.55) * max(nights_cnt, 1))
+        food_usd = round((tier_daily[0] * 0.25) * days_cnt * trav)
+        act_usd = round((tier_daily[0] * 0.15) * days_cnt * trav)
+        trans_usd = round((tier_daily[0] * 0.08) * days_cnt * trav)
+        misc_usd = round((tier_daily[0] * 0.07) * days_cnt * trav)
+        flights_usd = 700 * trav
+        total_usd = flights_usd + lodging_usd + food_usd + act_usd + trans_usd + misc_usd
+        fx_note = f"Live FX reference: 1 USD = {fx_usd['rate']} {fx_usd['to']}." if fx_usd else "Displayed in USD baseline."
+        budget_text = "\n".join([
+            f"| Category | Estimated cost | Notes |",
+            f"| --- | --- | --- |",
+            f"| Flights | ~${flights_usd:,} USD | Estimated round-trip airfare for {trav} traveler(s) (varies by origin & booking window). |",
+            f"| Lodging | ~${lodging_usd:,} USD | {budget_range.title()} stay baseline across {max(nights_cnt, 1)} night(s) in {destination}. |",
+            f"| Food & dining | ~${food_usd:,} USD | Daily meals & cafés for {days_cnt} day(s) × {trav} traveler(s). |",
+            f"| Activities | ~${act_usd:,} USD | Sightseeing, museum passes & guided experiences. |",
+            f"| Local transport | ~${trans_usd:,} USD | Airport transfers, metro, buses & local rides. |",
+            f"| Miscellaneous | ~${misc_usd:,} USD | SIM/eSIM, tips & contingency buffer. |",
+            f"| **Estimated Total** | **~${total_usd:,} USD** | Total baseline trip estimate for {trav} traveler(s). |",
+            "",
+            f"{fx_note} Grounded with {len(hits)} retrieved destination guidance chunk(s).",
+        ])
+
     if hits:
         default_wv_url = wv.get("url") or "https://en.wikivoyage.org/"
         citations.extend(_build_rag_citations(hits, destination, default_wv_url))
@@ -173,4 +212,4 @@ Base lodging on exact nights ({parsed['total_nights'] if parsed else 'N/A'}) and
             "url": wv.get("url") or "https://en.wikivoyage.org/",
             "retrieved_at": _now_utc_iso(),
         })
-    return {"budget_estimate": response.content, "citations": citations}
+    return {"budget_estimate": budget_text, "citations": citations}

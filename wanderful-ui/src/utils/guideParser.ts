@@ -50,8 +50,20 @@ export interface ParsedStays {
   extraNotes: string
 }
 
+export interface WeatherDay {
+  date: string
+  dateLabel: string
+  conditions: string
+  temp: string
+  precipitation: string
+  wind: string
+  daylight: string
+}
+
 export interface ParsedWeather {
   conditionsMarkdown: string
+  conditionsNotes: string
+  forecastDays: WeatherDay[]
   packingMarkdown: string
   packingItems: string[]
   isHistorical: boolean
@@ -385,6 +397,42 @@ export function parseWeatherAndPacking(markdown: string): ParsedWeather {
     }
   }
 
+  const conditionsMarkdown = conditionsLines.join('\n').trim() || markdown.trim()
+  const table = extractFirstMarkdownTable(conditionsMarkdown)
+  let forecastDays: WeatherDay[] = []
+  let conditionsNotes = conditionsMarkdown
+
+  const formatDayLabel = (rawDate: string): string => {
+    const dt = parseIsoUtc(rawDate.trim())
+    if (!dt) return rawDate
+    return `${WEEKDAY_NAMES[dt.getUTCDay()]}, ${MONTH_NAMES[dt.getUTCMonth()]} ${dt.getUTCDate()}`
+  }
+
+  if (table && table.rows.length > 0) {
+    const dateIdx = findColumnIndex(table.headers, [/date/, /day/], 0)
+    const condIdx = findColumnIndex(table.headers, [/condition/, /weather/, /sky/], 1)
+    const tempIdx = findColumnIndex(table.headers, [/temp/, /high|low/], 2)
+    const precipIdx = findColumnIndex(table.headers, [/precip/, /rain/, /snow/], 3)
+    const windIdx = findColumnIndex(table.headers, [/wind/], 4)
+    const daylightIdx = findColumnIndex(table.headers, [/daylight/, /sun/], 5)
+
+    forecastDays = table.rows
+      .map(row => {
+        const rawDate = (row[dateIdx] ?? '').trim()
+        return {
+          date: rawDate,
+          dateLabel: formatDayLabel(rawDate),
+          conditions: (row[condIdx] ?? '').trim() || 'Variable conditions',
+          temp: (row[tempIdx] ?? '').trim() || '—',
+          precipitation: (row[precipIdx] ?? '').trim() || '—',
+          wind: (row[windIdx] ?? '').trim() || '—',
+          daylight: daylightIdx >= 0 ? (row[daylightIdx] ?? '').trim() || '—' : '—',
+        }
+      })
+      .filter(d => d.date)
+    conditionsNotes = table.surroundingText
+  }
+
   const packingMarkdown = packingLines.join('\n').trim()
   const packingItems = packingLines
     .map(l => l.trim())
@@ -393,7 +441,9 @@ export function parseWeatherAndPacking(markdown: string): ParsedWeather {
     .filter(Boolean)
 
   return {
-    conditionsMarkdown: conditionsLines.join('\n').trim() || markdown.trim(),
+    conditionsMarkdown,
+    conditionsNotes,
+    forecastDays,
     packingMarkdown,
     packingItems,
     isHistorical,

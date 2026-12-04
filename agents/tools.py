@@ -898,7 +898,9 @@ def run_tool_loop(
     for _ in range(max_rounds):
         response = llm.invoke(messages)
         if not getattr(response, "tool_calls", None):
-            return response
+            if (getattr(response, "content", "") or "").strip():
+                return response
+            break
 
         messages.append(response)
         calls = response.tool_calls
@@ -926,7 +928,13 @@ def run_tool_loop(
             if citations_out is not None and citation is not None:
                 citations_out.append(citation)
 
-    return llm.invoke(messages)
+    from langchain_core.messages import HumanMessage
+
+    final_llm = getattr(llm, "_parent", llm)
+    messages.append(
+        HumanMessage(content="Do not call any more tools. Provide your complete final response now in the required format.")
+    )
+    return final_llm.invoke(messages)
 
 
 # ═══════════════════════════════════════════════════════════════════════════

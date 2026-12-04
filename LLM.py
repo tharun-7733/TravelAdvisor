@@ -119,10 +119,10 @@ _KEYS = {
 # Keep specialist calls split across both keys. Token budgets leave headroom
 # for reasoning models so final outputs are never truncated.
 _AGENT_CONFIG = {
-    "destination_agent": ("primary", 2000),
+    "destination_agent": ("primary", 2400),
     "itinerary_agent": ("secondary", 6000),
-    "budget_agent": ("primary", 1800),
-    "hotel_agent": ("primary", 1800),
+    "budget_agent": ("primary", 3200),
+    "hotel_agent": ("primary", 2400),
 }
 _clients: dict[tuple[str, int], RateLimitedLLM] = {}
 

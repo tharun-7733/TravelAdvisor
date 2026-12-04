@@ -23,6 +23,8 @@ import {
   Train,
   Receipt,
   CloudSun,
+  Droplets,
+  Wind as WindIcon,
   Luggage,
   RotateCcw,
   LayoutList,
@@ -911,7 +913,73 @@ export default function ResultPage() {
                     {parsedWeather.isHistorical ? 'Historical data' : 'Forecast / API'}
                   </span>
                 </div>
-                <StructuredMarkdown content={parsedWeather.conditionsMarkdown || 'Weather guidance was not available.'} />
+                {parsedWeather.forecastDays.length > 0 ? (
+                  <div className="space-y-2.5">
+                    {parsedWeather.conditionsNotes && (
+                      <div className="mb-3 text-xs leading-relaxed" style={{ color: '#b9b5aa' }}>
+                        <StructuredMarkdown content={parsedWeather.conditionsNotes} />
+                      </div>
+                    )}
+                    <div className="space-y-2">
+                      {parsedWeather.forecastDays.map((day, idx) => (
+                        <div
+                          key={`${day.date}-${idx}`}
+                          className="rounded-xl border p-3.5"
+                          style={{ borderColor: 'rgba(255,255,255,0.08)', background: '#151518' }}
+                        >
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <div className="flex items-center gap-2">
+                              <span className="text-sm font-semibold" style={{ color: '#f2efe8' }}>
+                                {day.dateLabel}
+                              </span>
+                              {day.dateLabel !== day.date && (
+                                <span className="text-[11px]" style={{ color: '#848075' }}>
+                                  ({day.date})
+                                </span>
+                              )}
+                            </div>
+                            <div className="flex items-center gap-2">
+                              <span
+                                className="rounded-full border px-2.5 py-0.5 text-[11px] font-medium"
+                                style={{ borderColor: 'rgba(111,195,223,0.3)', background: 'rgba(111,195,223,0.08)', color: '#a8e1f4' }}
+                              >
+                                {day.conditions}
+                              </span>
+                              <span
+                                className="rounded-full border px-2.5 py-0.5 text-xs font-semibold"
+                                style={{ borderColor: 'rgba(224,178,90,0.32)', background: 'rgba(224,178,90,0.1)', color: '#f5d28a' }}
+                              >
+                                {day.temp}
+                              </span>
+                            </div>
+                          </div>
+                          <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs" style={{ color: '#aaa69b' }}>
+                            {day.precipitation !== '—' && (
+                              <span className="inline-flex items-center gap-1">
+                                <Droplets className="h-3.5 w-3.5" style={{ color: '#6fc3df' }} />
+                                Rain: {day.precipitation}
+                              </span>
+                            )}
+                            {day.wind !== '—' && (
+                              <span className="inline-flex items-center gap-1">
+                                <WindIcon className="h-3.5 w-3.5" style={{ color: '#9d998d' }} />
+                                Wind: {day.wind}
+                              </span>
+                            )}
+                            {day.daylight !== '—' && (
+                              <span className="inline-flex items-center gap-1">
+                                <Sunrise className="h-3.5 w-3.5" style={{ color: '#e0b25a' }} />
+                                Daylight: {day.daylight}
+                              </span>
+                            )}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                ) : (
+                  <StructuredMarkdown content={parsedWeather.conditionsMarkdown || 'Weather guidance was not available.'} />
+                )}
               </div>
 
               {/* Interactive Packing Checklist */}
