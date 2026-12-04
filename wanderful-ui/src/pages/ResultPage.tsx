@@ -50,6 +50,7 @@ import {
 
 interface ResultData {
   final_plan: string
+  origin?: string
   destination?: string
   travel_dates?: string
   total_days?: number | null
@@ -248,6 +249,7 @@ export default function ResultPage() {
   const [expandedExcerpts, setExpandedExcerpts] = useState<Record<number, boolean>>({})
 
   const md = data?.final_plan ?? ''
+  const origin = data?.origin?.trim() || ''
   const destination = data?.destination || md.match(/^#\s+(.+)$/m)?.[1]?.replace(/[*_`—].*$/, '').trim() || 'Your travel guide'
 
   const destinationRaw = useMemo(
@@ -476,10 +478,10 @@ export default function ResultPage() {
         {/* HERO & TRIP SNAPSHOT */}
         <header id="overview" className="mb-10 scroll-mt-6">
           <p className="mb-3 text-[10px] font-semibold uppercase tracking-[0.18em]" style={{ color: '#ff9a83' }}>
-            Personalized travel dossier
+            {origin ? `Personalized journey · ${origin} → ${destination}` : 'Personalized travel dossier'}
           </p>
           <h1 className="mb-5 text-4xl font-semibold leading-tight sm:text-6xl" style={{ fontFamily: "'Fraunces', Georgia, serif", color: '#f2efe8' }}>
-            {destination}
+            {origin ? `${origin} → ${destination}` : destination}
           </h1>
 
           {/* Meaningful Metadata Chips */}

@@ -5,18 +5,27 @@ from agents.tools import build_transport_booking_sources, run_tool_loop
 
 def run_destination_agent(state: dict) -> dict:
     destination = state["destination"]
+    origin = (state.get("origin") or "").strip()
     travelers = state["travelers"]
     travel_dates = state["travel_dates"]
     ctx = state.get("trip_context") or {}
     geo = ctx.get("geo")
+    origin_geo = ctx.get("origin_geo")
     country_info = ctx.get("country_info")
     wv = ctx.get("wikivoyage") or {}
     wp = ctx.get("wikipedia") or {}
 
     geo_hint = ""
+    if origin:
+        origin_desc = (
+            f"{origin_geo.get('name')}, {origin_geo.get('country')}"
+            if origin_geo and origin_geo.get("country")
+            else origin
+        )
+        geo_hint += f"\nDeparting from (origin): {origin_desc}."
     if geo:
-        geo_hint = (
-            f"\nVerified location context: {geo.get('name')}, {geo.get('country')} "
+        geo_hint += (
+            f"\nVerified destination context: {geo.get('name')}, {geo.get('country')} "
             f"(lat={geo.get('latitude')}, lon={geo.get('longitude')}, timezone={geo.get('timezone')})."
         )
     if country_info:
@@ -38,7 +47,12 @@ def run_destination_agent(state: dict) -> dict:
             + (f"\nGet around: {wv_around}" if wv_around else "")
         )
     booking_sources = ctx.get("booking_sources") or build_transport_booking_sources(
-        destination, geo=geo, parsed_dates=ctx.get("parsed_dates"), country_info=country_info
+        destination,
+        geo=geo,
+        parsed_dates=ctx.get("parsed_dates"),
+        country_info=country_info,
+        origin=origin,
+        origin_geo=origin_geo,
     )
     if booking_sources:
         links_hint = " | ".join(f"{s['mode']}: {s['provider']} ({s['url']})" for s in booking_sources)
@@ -58,9 +72,10 @@ Return Markdown under these exact headings:
 
 Use compact bullets or a small Markdown table where useful. Ground facts in the provided Wikivoyage/Wikipedia/ApiCountries sources and note details that need official airline/rail verification.""")
 
-    human = HumanMessage(content=f"""Tell me everything I need to know about visiting {destination}.
+    route_line = f"traveling from {origin} to {destination}" if origin else f"visiting {destination}"
+    human = HumanMessage(content=f"""Tell me everything I need to know about {route_line}.
 We are {travelers} traveler(s) going for {travel_dates}.{geo_hint}
-Write the structured brief concisely.""")
+Write the structured brief concisely, tailoring arrival flights, trains, and overland routes to the departure origin when provided.""")
 
     citations: list[dict] = []
     response = run_tool_loop(

@@ -629,62 +629,84 @@ def build_transport_booking_sources(
     geo: dict | None = None,
     parsed_dates: dict | None = None,
     country_info: dict | None = None,
+    origin: str = "",
+    origin_geo: dict | None = None,
 ) -> list[dict[str, str]]:
     """Build clickable flight, train, and multi-modal route booking sources for reaching destination."""
     clean_dest = (destination or "").strip()
     if not clean_dest:
         return []
-    city_slug = quote((clean_dest.split(",")[0].strip() or clean_dest).replace(" ", "-"))
-    flight_query = f"Flights to {clean_dest}"
+    clean_origin = (origin or "").strip()
+    dest_slug = quote((clean_dest.split(",")[0].strip() or clean_dest).replace(" ", "-"))
+    origin_slug = quote((clean_origin.split(",")[0].strip() or clean_origin).replace(" ", "-")) if clean_origin else ""
+    route_label = f"{clean_origin} → {clean_dest}" if clean_origin else clean_dest
+
+    flight_query = f"Flights from {clean_origin} to {clean_dest}" if clean_origin else f"Flights to {clean_dest}"
     if parsed_dates and parsed_dates.get("start_date"):
         flight_query += f" on {parsed_dates['start_date']}"
         if parsed_dates.get("end_date") and parsed_dates["end_date"] != parsed_dates["start_date"]:
             flight_query += f" returning {parsed_dates['end_date']}"
 
+    r2r_url = (
+        f"https://www.rome2rio.com/map/{origin_slug}/{dest_slug}"
+        if origin_slug and origin_slug.casefold() != dest_slug.casefold()
+        else f"https://www.rome2rio.com/s/{dest_slug}"
+    )
+
     sources: list[dict[str, str]] = [
         {
             "mode": "Flight",
             "provider": "Google Flights",
-            "title": f"Flight search & fare comparison to {clean_dest}",
+            "title": f"Flight search & fare comparison ({route_label})",
             "detail": "Compare airline schedules, nearby airports, and live flight prices",
             "url": "https://www.google.com/travel/flights?" + urlencode({"q": flight_query}),
         },
         {
             "mode": "Flight / Train / Bus",
             "provider": "Rome2Rio",
-            "title": f"Multi-modal routes (flight, train, bus) to {clean_dest}",
+            "title": f"Multi-modal routes (flight, train, bus): {route_label}",
             "detail": "Compare available air, rail, bus, and ferry connections & typical fare bands",
-            "url": f"https://www.rome2rio.com/s/{city_slug}",
+            "url": r2r_url,
         },
     ]
 
-    cc = ((geo or {}).get("country_code") or (country_info or {}).get("alpha2Code") or "").upper()
-    if cc in _RAIL_BOOKING_BY_COUNTRY:
-        rail_provider, rail_url, rail_detail = _RAIL_BOOKING_BY_COUNTRY[cc]
+    dest_cc = ((geo or {}).get("country_code") or (country_info or {}).get("alpha2Code") or "").upper()
+    origin_cc = ((origin_geo or {}).get("country_code") or "").upper()
+    rail_cc = dest_cc if dest_cc in _RAIL_BOOKING_BY_COUNTRY else (origin_cc if origin_cc in _RAIL_BOOKING_BY_COUNTRY else "")
+    if rail_cc:
+        rail_provider, rail_url, rail_detail = _RAIL_BOOKING_BY_COUNTRY[rail_cc]
         sources.append({
             "mode": "Train",
             "provider": rail_provider,
-            "title": f"Train routes & rail ticket booking for {clean_dest}",
+            "title": f"Train routes & rail ticket booking ({route_label})",
             "detail": rail_detail,
             "url": rail_url,
         })
     return sources
 
 
-def prefetch_trip_context(destination: str, travel_dates: str) -> dict:
+def prefetch_trip_context(destination: str, travel_dates: str, origin: str = "") -> dict:
     """Resolve deterministic dates, geocoding, Wikivoyage guide, Wikipedia overview, currency, and FX once per request."""
     parsed_dates = parse_trip_dates(travel_dates)
+    clean_origin = (origin or "").strip()
     citations: list[dict] = []
     context: dict = {"parsed_dates": parsed_dates, "citations": citations}
+    if clean_origin:
+        context["origin"] = clean_origin
     retrieved_at = _now_utc_iso()
 
-    with ThreadPoolExecutor(max_workers=3) as pool:
+    with ThreadPoolExecutor(max_workers=4 if clean_origin else 3) as pool:
         f_geo = pool.submit(_geocode_place, destination)
         f_wv = pool.submit(_fetch_wikivoyage_guide, destination)
         f_wp = pool.submit(_fetch_wikipedia_summary, destination)
+        f_origin_geo = pool.submit(_geocode_place, clean_origin) if clean_origin else None
         geo = f_geo.result()
         wv = f_wv.result()
         wp = f_wp.result()
+        origin_geo = f_origin_geo.result() if f_origin_geo else None
+
+    if origin_geo:
+        context["origin_geo"] = origin_geo
 
     if wv:
         context["wikivoyage"] = wv
@@ -806,9 +828,12 @@ def prefetch_trip_context(destination: str, travel_dates: str) -> dict:
         geo=context.get("geo"),
         parsed_dates=parsed_dates,
         country_info=context.get("country_info"),
+        origin=clean_origin,
+        origin_geo=context.get("origin_geo"),
     )
     if booking_sources:
         context["booking_sources"] = booking_sources
+        route_label = f"{clean_origin} → {destination}" if clean_origin else destination
         for src in booking_sources:
             citations.append({
                 "section": "overview",
@@ -824,7 +849,7 @@ def prefetch_trip_context(destination: str, travel_dates: str) -> dict:
                     "section": "budget",
                     "agent": "prefetch",
                     "provider": src["provider"],
-                    "title": f"{src['mode']} fare reference — {destination}",
+                    "title": f"{src['mode']} fare reference — {route_label}",
                     "detail": f"Check live {src['mode'].lower()} ticket fares for trip budgeting",
                     "url": src["url"],
                     "retrieved_at": retrieved_at,

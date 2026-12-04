@@ -23,6 +23,7 @@ def main():
     print("   Powered by a team of specialized AI agents working just for you.")
     print(DIVIDER)
 
+    origin = ask("Where are you starting from? (e.g. Hyderabad, London — optional): ")
     destination = ask("Where are you headed? (e.g. Tokyo, Japan): ")
     if not destination:
         print("Please enter a destination to get started.")
@@ -38,6 +39,7 @@ def main():
     print("This usually takes 1-2 minutes — good things take time.\n")
 
     initial_state: TravelState = {
+        "origin": origin,
         "destination": destination,
         "travelers": travelers,
         "travel_dates": travel_dates,

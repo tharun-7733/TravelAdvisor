@@ -1,11 +1,12 @@
 import { useState } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { MapPin, Calendar, Users, Wallet, Loader2, ArrowRight } from 'lucide-react'
+import { MapPin, Navigation, Calendar, Users, Wallet, Loader2, ArrowRight } from 'lucide-react'
 import Header from '../components/Header'
 
 export default function PlanPage() {
   const navigate = useNavigate()
   const [formData, setFormData] = useState({
+    origin: '',
     destination: '',
     start_date: '',
     end_date: '',
@@ -34,6 +35,7 @@ export default function PlanPage() {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
+          origin: formData.origin.trim(),
           destination: formData.destination,
           travel_dates: `${formData.start_date} to ${formData.end_date}`,
           travelers: formData.travelers,
@@ -121,25 +123,51 @@ export default function PlanPage() {
 
           <form onSubmit={handleSubmit} className="relative z-10 flex flex-col gap-6">
 
-            {/* DESTINATION */}
-            <div className="flex flex-col gap-2">
-              <label
-                className="text-white/55 uppercase tracking-[0.13em]"
-                style={{ fontSize: '10px', fontWeight: 600 }}
-              >
-                Destination
-              </label>
-              <div className="relative">
-                <MapPin className="absolute left-4 top-1/2 -translate-y-1/2 w-4 h-4 text-white/35 pointer-events-none" />
-                <input
-                  type="text"
-                  required
-                  placeholder="e.g. Kyoto, Japan"
-                  value={formData.destination}
-                  onChange={e => setFormData({ ...formData, destination: e.target.value })}
-                  className="w-full bg-white/[0.04] border border-white/[0.08] rounded-xl pl-11 pr-4 text-white text-sm placeholder:text-white/25 focus:outline-none focus:border-white/25 focus:bg-white/[0.06] transition-all"
-                  style={{ height: '48px' }}
-                />
+            {/* ORIGIN + DESTINATION */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-6">
+              <div className="flex flex-col gap-2">
+                <label
+                  htmlFor="origin"
+                  className="text-white/55 uppercase tracking-[0.13em]"
+                  style={{ fontSize: '10px', fontWeight: 600 }}
+                >
+                  Starting from
+                </label>
+                <div className="relative">
+                  <Navigation className="absolute left-4 top-1/2 -translate-y-1/2 w-4 h-4 text-white/35 pointer-events-none" />
+                  <input
+                    id="origin"
+                    type="text"
+                    placeholder="e.g. Hyderabad, London"
+                    value={formData.origin}
+                    onChange={e => setFormData({ ...formData, origin: e.target.value })}
+                    className="w-full bg-white/[0.04] border border-white/[0.08] rounded-xl pl-11 pr-4 text-white text-sm placeholder:text-white/25 focus:outline-none focus:border-white/25 focus:bg-white/[0.06] transition-all"
+                    style={{ height: '48px' }}
+                  />
+                </div>
+              </div>
+
+              <div className="flex flex-col gap-2">
+                <label
+                  htmlFor="destination"
+                  className="text-white/55 uppercase tracking-[0.13em]"
+                  style={{ fontSize: '10px', fontWeight: 600 }}
+                >
+                  Destination
+                </label>
+                <div className="relative">
+                  <MapPin className="absolute left-4 top-1/2 -translate-y-1/2 w-4 h-4 text-white/35 pointer-events-none" />
+                  <input
+                    id="destination"
+                    type="text"
+                    required
+                    placeholder="e.g. Kyoto, Japan"
+                    value={formData.destination}
+                    onChange={e => setFormData({ ...formData, destination: e.target.value })}
+                    className="w-full bg-white/[0.04] border border-white/[0.08] rounded-xl pl-11 pr-4 text-white text-sm placeholder:text-white/25 focus:outline-none focus:border-white/25 focus:bg-white/[0.06] transition-all"
+                    style={{ height: '48px' }}
+                  />
+                </div>
               </div>
             </div>
 

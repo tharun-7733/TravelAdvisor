@@ -5,6 +5,7 @@ from agents.tools import parse_trip_dates, run_tool_loop
 
 def run_itinerary_agent(state: dict) -> dict:
     destination = state["destination"]
+    origin = (state.get("origin") or "").strip()
     travelers = state["travelers"]
     travel_dates = state["travel_dates"]
     destination_info = state.get("destination_info", "")[:800]
@@ -53,7 +54,8 @@ CRITICAL RULES:
 - Keep each cell compact, account for travel time and daylight where relevant, and do not omit dates or invent bookings.
 - For trips over 14 days, keep each cell ultra-compact (max 8–12 words per cell) so ALL {parsed['total_days'] if parsed else 'requested'} rows fit completely without truncation.{duration_instruction}""")
 
-    human = HumanMessage(content=f"""Build a concise day-by-day itinerary for {travelers} traveler(s) visiting {destination} for {travel_dates}.{coord_hint}{guide_hint}
+    origin_note = f" arriving from {origin}" if origin else ""
+    human = HumanMessage(content=f"""Build a concise day-by-day itinerary for {travelers} traveler(s){origin_note} visiting {destination} for {travel_dates}.{coord_hint}{guide_hint}
 Context: {destination_info}
 Check daylight hours with your tool, then output a single Markdown table with one row per day grounded in real sights and local dining.""")
 

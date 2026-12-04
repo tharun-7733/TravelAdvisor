@@ -87,12 +87,14 @@ def _build_rag_citations(hits: list[dict], destination: str, default_url: str) -
 
 def run_budget_agent(state: dict) -> dict:
     destination = state["destination"]
+    origin = (state.get("origin") or "").strip()
     travelers = state["travelers"]
     travel_dates = state["travel_dates"]
     budget_range = state["budget"]
     itinerary = state.get("itinerary", "")[:600]
     ctx = state.get("trip_context") or {}
     geo = ctx.get("geo")
+    origin_geo = ctx.get("origin_geo")
     country_info = ctx.get("country_info") or {}
     fx_usd = ctx.get("fx_usd")
     wv = ctx.get("wikivoyage") or _fetch_wikivoyage_guide(destination) or {}
@@ -104,6 +106,11 @@ def run_budget_agent(state: dict) -> dict:
         else ""
     )
     hints = []
+    if origin:
+        origin_cc = (origin_geo or {}).get("country_code")
+        dest_cc = (geo or {}).get("country_code")
+        trip_scope = "domestic" if origin_cc and dest_cc and origin_cc == dest_cc else "intercity/international"
+        hints.append(f"Departing from: {origin} ({trip_scope} route to {destination})")
     if geo and geo.get("country"):
         hints.append(f"Country: {geo.get('country')}")
     currencies = country_info.get("currencies") or []
@@ -113,7 +120,12 @@ def run_budget_agent(state: dict) -> dict:
     if fx_usd:
         hints.append(f"Live exchange rate: 1 USD = {fx_usd['rate']} {fx_usd['to']}")
     booking_sources = ctx.get("booking_sources") or build_transport_booking_sources(
-        destination, geo=geo, parsed_dates=parsed, country_info=country_info
+        destination,
+        geo=geo,
+        parsed_dates=parsed,
+        country_info=country_info,
+        origin=origin,
+        origin_geo=origin_geo,
     )
     if booking_sources:
         hints.append(
@@ -155,9 +167,10 @@ CRITICAL FORMAT RULES:
 - State the currency (USD and/or local) and whether amounts are per person or trip total.
 - Mention the exchange rate and include clickable Markdown links to the flight/train booking sources in a short note below the table.""")
 
-    human = HumanMessage(content=f"""Give a concise budget breakdown for {travelers} traveler(s) visiting {destination} for {travel_dates}{duration_note} with a {budget_range} budget.{verified_hint}
+    route_phrase = f"traveling from {origin} to {destination}" if origin else f"visiting {destination}"
+    human = HumanMessage(content=f"""Give a concise budget breakdown for {travelers} traveler(s) {route_phrase} for {travel_dates}{duration_note} with a {budget_range} budget.{verified_hint}
 Itinerary snippet: {itinerary}
-Base lodging on exact nights ({parsed['total_nights'] if parsed else 'N/A'}) and daily costs on exact trip days ({parsed['total_days'] if parsed else 'N/A'}).""")
+Base Flights / Train estimates on the actual origin-to-destination route when an origin is provided (do not assume US flights for domestic/regional trips), lodging on exact nights ({parsed['total_nights'] if parsed else 'N/A'}), and daily costs on exact trip days ({parsed['total_days'] if parsed else 'N/A'}).""")
 
     citations: list[dict] = []
     budget_text = ""
@@ -193,10 +206,11 @@ Base lodging on exact nights ({parsed['total_nights'] if parsed else 'N/A'}) and
         total_usd = flights_usd + lodging_usd + food_usd + act_usd + trans_usd + misc_usd
         fx_note = f"Live FX reference: 1 USD = {fx_usd['rate']} {fx_usd['to']}." if fx_usd else "Displayed in USD baseline."
         booking_md = " · ".join(f"[{s['provider']} ({s['mode']})]({s['url']})" for s in booking_sources)
+        route_note = f" from {origin}" if origin else ""
         budget_text = "\n".join([
             f"| Category | Estimated cost | Notes |",
             f"| --- | --- | --- |",
-            f"| Flights / Intercity Train | ~${flights_usd:,} USD (flight) or lower via domestic rail | Estimated round-trip airfare for {trav} traveler(s); check intercity train/flight options if domestic. |",
+            f"| Flights / Intercity Train | ~${flights_usd:,} USD (flight) or lower via domestic rail | Estimated round-trip transit{route_note} to {destination} for {trav} traveler(s); check intercity train/flight options if domestic. |",
             f"| Lodging | ~${lodging_usd:,} USD | {budget_range.title()} stay baseline across {max(nights_cnt, 1)} night(s) in {destination}. |",
             f"| Food & dining | ~${food_usd:,} USD | Daily meals & cafés for {days_cnt} day(s) × {trav} traveler(s). |",
             f"| Activities | ~${act_usd:,} USD | Sightseeing, museum passes & guided experiences. |",

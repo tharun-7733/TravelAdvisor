@@ -40,6 +40,7 @@ AGENT_LABELS = {
 
 
 class TripRequest(BaseModel):
+    origin: str = ""
     destination: str
     travel_dates: str
     travelers: int = 1
@@ -47,7 +48,9 @@ class TripRequest(BaseModel):
 
 
 async def stream_trip(req: TripRequest):
+    origin = req.origin.strip()
     initial_state = {
+        "origin": origin,
         "destination": req.destination,
         "travelers": req.travelers,
         "travel_dates": req.travel_dates,
@@ -70,7 +73,8 @@ async def stream_trip(req: TripRequest):
     def send(event_type: str, data: dict) -> str:
         return f"data: {json.dumps({'type': event_type, **data})}\n\n"
 
-    yield send("start", {"message": f"Assembling your travel team for {req.destination}..."})
+    route_text = f"{origin} → {req.destination}" if origin else req.destination
+    yield send("start", {"message": f"Assembling your travel team for {route_text}..."})
 
     loop = asyncio.get_running_loop()
     queue = asyncio.Queue()
@@ -108,6 +112,7 @@ async def stream_trip(req: TripRequest):
             parsed_dates = parse_trip_dates(req.travel_dates)
             yield send("complete", {
                 "final_plan": final_state["final_plan"],
+                "origin": origin,
                 "destination": req.destination,
                 "travel_dates": req.travel_dates,
                 "total_days": parsed_dates["total_days"] if parsed_dates else None,

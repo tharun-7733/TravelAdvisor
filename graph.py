@@ -35,6 +35,7 @@ def _merge_citations(existing: list[dict] | None, new_items: list[dict] | None) 
 
 
 class TravelState(TypedDict):
+    origin: NotRequired[str]
     destination: str
     travelers: int
     travel_dates: str
@@ -52,7 +53,7 @@ class TravelState(TypedDict):
 
 
 def prefetch_node(state: TravelState) -> dict:
-    ctx = prefetch_trip_context(state["destination"], state["travel_dates"])
+    ctx = prefetch_trip_context(state["destination"], state["travel_dates"], state.get("origin", ""))
     return {"trip_context": ctx, "citations": ctx.get("citations", [])}
 
 
